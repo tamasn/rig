@@ -18,11 +18,17 @@
 # --at <path>:<line> (core/review.md §Step 2, a fix to a finding against a claim; repeatable):
 # the line a finding cited, numbered in the range's base. A hunk touches it when its old side
 # covers the line, or, adding lines only, is placed right after it or one line later. In each
-# touching hunk, a marker or list form that occurs more often on the added prose side than on
-# the removed one is a new claim: the added lines carrying it are printed under a count line and
-# the exit is 3. A cited line no hunk touches is named on stderr. A cited path not in the
-# range's diff is named there too, and the exit is 2 unless a new claim makes it 3. It does not
-# see a claim reworded with the marker it already had, nor a two-item list with no comma.
+# touching hunk, two things are a new claim. One is a marker or list form that occurs more often
+# on the added prose side than on the removed one. The other is a narrowed list: the removed
+# prose, joined across its lines, holds a list form; an item of it is missing from the added
+# prose; and an added clause that opens with the list's words before its first item holds fewer
+# items, each made of the list's own item words, one item alone included. Either way the added
+# lines carrying it are printed under a count line and the exit is 3. A cited line no hunk
+# touches is named on stderr. A cited path not in the range's diff is named there too, and the
+# exit is 2 unless a new claim makes it 3. It does not see a claim reworded with the marker it
+# already had, a two-item list with no comma, a bulleted list, a narrowed list whose opening
+# words change or that has none outside parentheses, an item swapped for another, nor a wrapped
+# list the hunk only partly replaces.
 set -u
 MARKERS="every each all only both none never always neither whole entire complete completely"
 MARKERS="$MARKERS exhaustive solely nothing beyond because since therefore hence thus|due to|so that|no other|the one"
@@ -90,7 +96,71 @@ function feats(t, f,   low, i, k, s) {
   if (t ~ /\([^)]*,[^)]*\)/) f[nm + 1]++
   if (t ~ /[[:alnum:]`'"'"'")], [^,;:.]+,? (and|or) /) f[nm + 2]++
 }
-function endhunk(   i, j, touch, rise, lf) {
+# Narrowed lists. A clause ends at ( or ), or at . ; ! ? before a space or the end; st carries
+# the rest in st["s"], the clause in st["c"], and in st["q"] whether it is in parentheses.
+function nextcl(st,   d) {
+  if (match(st["s"], /[()]|[.;!?]( |$)/)) {
+    st["c"] = substr(st["s"], 1, RSTART - 1); d = substr(st["s"], RSTART, 1); st["s"] = substr(st["s"], RSTART + RLENGTH) }
+  else { st["c"] = st["s"]; d = ""; st["s"] = "" }
+  st["q"] = st["p"] + 0; if (d == "(") st["p"] = 1; else if (d == ")") st["p"] = 0
+}
+# The items of clause c, split at "," and "and"/"or", each as lowercase words.
+function chunks(c, ch,   n, i, x) {
+  n = split(c, ch, /,? (and|or) |, /)
+  for (i = 1; i <= n; i++) { x = tolower(ch[i]); gsub(/[^a-z0-9]+/, " ", x); sub(/^ +/, "", x); sub(/ +$/, "", x); ch[i] = x }
+  return n
+}
+function wset(t, w,   n, a, i) {
+  t = tolower(t); gsub(/[^a-z0-9]+/, " ", t); n = split(t, a, " ")
+  for (i = 1; i <= n; i++) w[a[i]] = 1
+}
+function isart(x) { return x == "a" || x == "an" || x == "the" }
+# The key of an item: for the first item its last word, for the last item its first word that
+# is not an article, for a middle item its words that are not articles. The words before the
+# key of the first item open the list.
+function ikey(c, i, n,   ww, nw, j, key) {
+  nw = split(c, ww, " "); key = ""
+  if (i == 1) return ww[nw]
+  if (i == n) { for (j = 1; j <= nw; j++) if (!isart(ww[j])) return ww[j]; return "" }
+  for (j = 1; j <= nw; j++) if (!isart(ww[j])) key = key " " ww[j]
+  sub(/^ /, "", key); return key
+}
+function leadin(c) { sub(/ *[a-z0-9]+$/, "", c); return c }
+function within(key, w,   a, n, i) {
+  n = split(key, a, " "); if (!n) return 0
+  for (i = 1; i <= n; i++) if (!(a[i] in w)) return 0
+  return 1
+}
+# 1 when added text t has a clause opening with li that holds fewer than n0 items, the key of
+# every item made of the words in kw; an empty li counts only with both clauses in parentheses.
+function shorter(t, kw, n0, li, lp,   st, ch, n, i, k, ok) {
+  st["s"] = t; st["p"] = 0
+  while (st["s"] != "") {
+    nextcl(st); n = chunks(st["c"], ch)
+    if (n < 1 || n >= n0 || leadin(ch[1]) != li || (li == "" && !(lp && st["q"]))) continue
+    ok = 1; for (i = 1; i <= n && ok; i++) { k = ikey(ch[i], i, n); if (k == "" || !within(k, kw)) ok = 0 }
+    if (ok) return 1
+  }
+  return 0
+}
+# 1 when a list in removed text rt is narrowed in added text adt; kw collects the words of the
+# items of a narrowed list that are still in adt.
+function narrowed(rt, adt, kw,   w, st, ch, n, i, j, a, k, K, lw, drop, hit) {
+  split("", w); wset(adt, w); st["s"] = rt; st["p"] = 0; hit = 0
+  while (st["s"] != "") {
+    nextcl(st); n = chunks(st["c"], ch)
+    if (!((st["q"] && n >= 2 && st["c"] ~ /,/) || (!st["q"] && n >= 3 && st["c"] ~ /[[:alnum:]`'"'"'")], [^,;:.]+,? (and|or) /))) continue
+    drop = 0; split("", K); split("", lw)
+    for (i = 1; i <= n; i++) {
+      K[i] = ikey(ch[i], i, n); if (!within(K[i], w)) drop++
+      k = split(K[i], a, " "); for (j = 1; j <= k; j++) lw[a[j]] = 1 }
+    if (!drop || !shorter(adt, lw, n, leadin(ch[1]), st["q"])) continue
+    hit = 1
+    for (i = 1; i <= n; i++) if (within(K[i], w)) { k = split(K[i], a, " "); for (j = 1; j <= k; j++) kw[a[j]] = 1 }
+  }
+  return hit
+}
+function endhunk(   i, j, touch, rise, lf, adt, nar, kw, lw, pr, k) {
   if (!inh || !na) { inh = 0; return }
   inh = 0; touch = 0
   for (i = 1; i <= na; i++)
@@ -99,9 +169,13 @@ function endhunk(   i, j, touch, rise, lf) {
       touch = 1; touched[i] = 1 }
   if (!touch) return
   for (j = 1; j <= nm + 2; j++) if (nf[j] > of[j]) rise[j] = 1
+  adt = ""; for (i = 1; i <= hn; i++) adt = adt " " ht[i]
+  split("", kw); nar = (rt != "" && adt != "") ? narrowed(rt, adt, kw) : 0
   for (i = 1; i <= hn; i++) {
-    split("", lf); feats(ht[i], lf)
-    for (j = 1; j <= nm + 2; j++) if ((j in rise) && lf[j] > 0) { nout[++nc] = path ":" hl[i] ": " ht[i]; break }
+    split("", lf); feats(ht[i], lf); pr = 0
+    for (j = 1; j <= nm + 2; j++) if ((j in rise) && lf[j] > 0) { pr = 1; break }
+    if (!pr && nar) { split("", lw); wset(ht[i], lw); for (k in kw) if (k in lw) { pr = 1; break } }
+    if (pr) nout[++nc] = path ":" hl[i] ": " ht[i]
   }
 }
 # File headers are read only between a "diff --git" line and its first hunk, so an added
@@ -141,7 +215,7 @@ hdr && /^\+\+\+ / {
   next
 }
 /^@@ / {
-  endhunk(); hdr = 0; inh = 1; hn = 0; split("", of); split("", nf); split("", ht); split("", hl)
+  endhunk(); hdr = 0; inh = 1; hn = 0; rt = ""; split("", of); split("", nf); split("", ht); split("", hl)
   if (match($0, /-[0-9]+(,[0-9]+)?/)) {
     if (split(substr($0, RSTART + 1, RLENGTH - 1), op, ",") == 2) { os = op[1] + 0; oc = op[2] + 0 }
     else { os = op[1] + 0; oc = 1 } }
@@ -149,7 +223,7 @@ hdr && /^\+\+\+ / {
   next
 }
 hdr { next }
-/^-/ { text = substr($0, 2); if (isprose(text)) feats(text, of); next }
+/^-/ { text = substr($0, 2); if (isprose(text)) { feats(text, of); if (na) rt = rt " " text }; next }
 /^\+/ {
   text = substr($0, 2); n = ln++
   if (path == "" || !isprose(text)) next

@@ -14,8 +14,18 @@ Detection: `git … push` on the raw command text, a ruling shared with the leak
 lexer, so a push named in quoted text, a heredoc body or a shell -c or eval argument counts, and so
 does a mere mention. `git push --help` and `-h` are not pushes. Its candidate directories are
 leak-gate.py's — the cd chains and the payload cwd, each moved by -C, --git-dir and GIT_DIR —
-imported rather than copied. Each candidate that is a clone under a hub's repos/ — a linked
-worktree repos/<key>@* or a full clone there included — is gated once:
+imported rather than copied. A settled chain drops the cwd. It is settled when the text before the
+push is one or more `cd <target>` commands, each optionally followed by `|| exit [n]` and joined by
+;, a newline or &&, and then only commands joined by ;, a newline, && or ||. Every word in it holds
+only letters, digits and _@%+=:,./~-, and words are split by spaces and tabs. A target does not
+start with -, + or =, a target starting with ~ names a home directory, and no word after the cds
+is cd, chdir, pushd, popd, source or `.`. Each cd lands in a directory that exists and is
+searchable, both as written and normalized. Where the last lands, when it is not the cwd, is then
+the only candidate, so a cwd left in another checkout is not gated. Anything else keeps the cwd
+beside the readings: a quote, a backslash, an expansion, a redirect, a pipe, a brace or a command
+before the first cd.
+Each candidate that is a clone under a hub's repos/ — a linked worktree repos/<key>@* or a full
+clone there included — is gated once:
   - skipped when its git common dir is CLAUDE_PROJECT_DIR's, the session's own clone, whose own
     verify gate runs (a worktree session's project dir is the main clone, so its worktrees skip);
   - else its project in the hub's mani.yaml — by path, else the directory name before any @ — gives
@@ -35,19 +45,25 @@ nothing a push has not carried, and the gate guards the push.
 
 Fail mode, near a hub (one above the payload cwd): a clone with no mani.yaml project, a value it
 cannot read (a block scalar), a cd target built by expansion ($ or a backtick) and a push for which
-neither the {, then, do or else readings' directories nor the payload cwd exists (an expansion such
-as git -C "$X") each deny with the cause, and the other candidates and pushes are still checked.
+neither the {, then, do or else readings' directories nor the payload cwd (for a settled chain,
+its directory alone) exists (an expansion such as git -C "$X") each deny with the cause, and the
+other candidates and pushes are still checked.
 Away from a hub only a red run denies.
 
 Threat model, as for the leak gate: a cooperative agent pushing the way it always does, not one
 evading the gate.
 Over-detection, accepted (the gate errs toward running a suite): a mention of a push into a clone
-runs that clone's suite, and so does a cwd left inside a clone when the command cds elsewhere; it
-denies only when that suite is red, and the reason names the clone.
+runs that clone's suite, and so does a cwd left inside a clone when an unsettled chain cds
+elsewhere, a command before the first cd, a quoted argument or a `.` argument (`git add .`)
+among them; it denies only when that suite is red, and the reason names the clone.
 Limits: it inherits leak-gate.py's target resolution and its limits (no alias, variable or quoted
 subcommand is followed). A line continuation inside the invocation, `git "push"` and a push made
 by a script, a mani task or another program are not seen. It runs the commands against the
 checkout's working tree, dirt included, as the per-clone gate does, not against the pushed commit.
+A settled directory is checked when the hook runs, so one removed or made unsearchable before its
+cd runs is not seen, and a relative target is joined to the cwd: CDPATH or zsh's cdpath, which can
+send it elsewhere, is not followed, nor is a physical cd (bash's set -P, zsh's chaselinks or
+chasedots), which can resolve a .. after a symlink elsewhere.
 A human's own shell is ungated.
 Output is json.dumps only.
 """
@@ -66,6 +82,14 @@ _spec.loader.exec_module(lg)
 
 PUSH = re.compile(lg.GIT_PFX + r"push(?![\w.=-])")
 HELP = re.compile(r"\s+(?:--help|-h)(?![\w.=-])")
+# the settled grammar (header, Detection): cd commands first, then commands of plain words
+PLAIN = r"[A-Za-z0-9_@%+=:,./~-]+"
+CD_SEG = r"cd[ \t]+((?![-+=])" + PLAIN + r")(?:[ \t]*\|\|[ \t]*exit(?:[ \t]+[0-9]+)?)?[ \t]*(?:;|\n|&&)[ \t\n]*"
+CDS = re.compile(r"[ \t\n]*(?:" + CD_SEG + r")+")
+CD_ONE = re.compile(CD_SEG)
+COMMANDS = re.compile(r"(?:" + PLAIN + r"(?:[ \t]+" + PLAIN + r")*[ \t]*(?:;|\n|&&|\|\|)[ \t\n]*)*")
+COMMAND = re.compile(r"(?:;|\n|&&|\|\|)")
+MOVES = {"cd", "chdir", "pushd", "popd", "source", "."}
 TAIL = 60
 
 
@@ -180,13 +204,45 @@ def evaluate(cmd, cwd, project_dir):
     return reasons, lg.dedupe(errors)
 
 
+def enterable(p):
+    return os.path.isdir(p) and os.access(p, os.X_OK)
+
+
+def settled_dir(cmd, start, cwd):
+    """The directory the cds put the push in, when the chain is settled (header, Detection); else
+    None."""
+    head = CDS.match(cmd, 0, start)
+    if not head or not COMMANDS.fullmatch(cmd, head.end(), start):
+        return None
+    for c in COMMAND.split(cmd[head.end():start]):
+        words = c.split()
+        if MOVES.intersection(words):
+            return None
+    d = cwd
+    for c in CD_ONE.finditer(cmd, head.start(), head.end()):
+        t = os.path.expanduser(c.group(1))
+        if t.startswith("~"):
+            return None
+        raw = os.path.join(d, t)
+        # as written (a .. after a missing directory fails in the shell) and as normalized (a ..
+        # after a symlink lands where normpath does not)
+        if not (enterable(raw) and enterable(os.path.normpath(raw))):
+            return None
+        d = os.path.normpath(raw)
+    return d if d != cwd else None
+
+
 def check(cmd, m, cwd, own, seen, reasons, errors):
     cs = lg.chains(cmd, m.start(), cwd)
     errors += ["the cd target %s is built by expansion, so the push target cannot be resolved — write the "
                "path literally" % p for p in lg.dedupe([p for _, e in cs for p in e])]
-    dirs = lg.dedupe([d for d, _ in cs] + [cwd])
-    # an unresolvable push is judged over the {/then/do/else readings (CD_READINGS 1 and 2) and cwd
-    need = lg.dedupe([cs[1][0], cs[2][0], cwd])
+    at = settled_dir(cmd, m.start(), cwd)
+    if at:
+        dirs = need = [at]
+    else:
+        dirs = lg.dedupe([d for d, _ in cs] + [cwd])
+        # an unresolvable push is judged over the {/then/do/else readings (CD_READINGS 1 and 2) and cwd
+        need = lg.dedupe([cs[1][0], cs[2][0], cwd])
     missing = {}
     for base in dirs:
         d = lg.git_dirs(cmd, m, base)

@@ -108,6 +108,13 @@ printf 'Plain.\n' > "$RA/q\"p.md"; printf 'Plain.\n' > "$RA/q\"m.md"; : > "$RA/e
 printf 'A missing id or a bad uri.\n' > "$RA/series.md"
 printf 'x = only_one\n# plain note\n' > "$RA/code.py"
 printf 'Readers: the skills.\nSecond line.\nThird line.\nFourth line.\n' > "$RA/old.md"
+for f in nar nar1 nargen nartypo narswap; do printf '%s\n' 'The gate covers apps, jobs, platform and flux.' > "$RA/$f.md"; done
+printf 'The gate covers apps, jobs, platfrom and flux.\n' > "$RA/nartypo.md"
+printf 'The gate covers apps, jobs,\nplatform and flux.\n' > "$RA/narwrap.md"
+printf 'A layer (apps, jobs, flux) is read.\n' > "$RA/narpar.md"
+printf 'Tasks: build, test, preflight and lint.\n' > "$RA/narcol.md"
+printf 'Intro.\n%s\n' 'The gate covers apps, jobs, platform and flux.' > "$RA/nardel.md"
+printf 'The gate covers apps, jobs, apps and flux.\n' > "$RA/nardup.md"
 git -C "$RA" add -A; git -C "$RA" -c user.email=t@t -c user.name=t commit -qm base
 AB=$(git -C "$RA" rev-parse HEAD)
 printf 'The only readers are the skills.\n' > "$RA/only.md"
@@ -122,6 +129,13 @@ git -C "$RA" mv 'q"p.md' 'q"pd.md'; chmod +x "$RA/q\"m.md"; rm "$RA/empty.md"
 printf 'It reaches beyond it.\nNothing is read.\nUse the one check.\n' > "$RA/words.md"
 printf 'A missing id, a bad uri or a duplicate.\n' > "$RA/series.md"
 printf '# only the first\n' > "$RA/code.py"
+printf 'The gate covers apps and jobs.\n' > "$RA/nar.md"; printf 'The gate covers apps.\n' > "$RA/nar1.md"
+printf 'The gate covers apps and jobs.\n' > "$RA/narwrap.md"; printf 'A layer (apps, jobs) is read.\n' > "$RA/narpar.md"
+printf 'Tasks: build and test.\n' > "$RA/narcol.md"; printf 'Intro.\n' > "$RA/nardel.md"
+printf 'The gate covers the deployable directories.\n' > "$RA/nargen.md"
+printf '%s\n' 'The gate covers apps, jobs, platform and flux.' > "$RA/nartypo.md"
+printf 'The gate covers apps, jobs, platform and cron.\n' > "$RA/narswap.md"
+printf 'The gate covers apps, jobs and flux.\n' > "$RA/nardup.md"
 git -C "$RA" config diff.renames false; git -C "$RA" mv old.md new.md; printf 'The only readers.\nSecond line.\nThird line.\nFourth line.\n' > "$RA/new.md"
 git -C "$RA" add -A; git -C "$RA" -c user.email=t@t -c user.name=t commit -qm fix
 # rat <name> <want exit> <line wanted after the new-claims count line, or ""> <--at value>...
@@ -149,6 +163,16 @@ rat "a mode-only change, cited"              0 "" mode.md:1
 rat "a quoted pure rename, cited by its old path" 0 "" 'q\"p.md:1'
 rat "a quoted mode-only change, cited"       0 "" 'q\"m.md:1'
 rat "a deleted empty file, cited"            0 "" empty.md:1
+rat "a list narrowed with no marker"        3 "nar.md:1: The gate covers apps and jobs." nar.md:1
+rat "a list narrowed to one item"            3 "nar1.md:1: The gate covers apps." nar1.md:1
+rat "a wrapped list narrowed"                3 "narwrap.md:1: The gate covers apps and jobs." narwrap.md:1
+rat "a parenthetical list narrowed"          3 "narpar.md:1: A layer (apps, jobs) is read." narpar.md:1
+rat "a list after a colon narrowed"          3 "narcol.md:1: Tasks: build and test." narcol.md:1
+rat "a list line deleted"                    0 "" nardel.md:2
+rat "a list replaced by a general term"      0 "" nargen.md:1
+rat "a misspelt list item corrected"         0 "" nartypo.md:1
+rat "a list item swapped for another"        0 "" narswap.md:1
+rat "a duplicate list item removed"          0 "" nardup.md:1
 ERR=$(../range-check.sh -C "$RA" --claims --at off.md:3 "$AB..HEAD" 2>&1 >/dev/null); RC=$?
 [ "$RC" = 0 ] && [ "$ERR" = "range-check: cited line not touched by the range: off.md:3" ] \
   && { echo "PASS range-check --at: an untouched cited line is named on stderr"; PASS=$((PASS+1)); } \
@@ -3984,8 +4008,47 @@ cpg "git -C repos/c push" "$CPH" "$CPH" 0 1 "$W/cpbin"
 t  "clone-push-gate: python3 absent near a hub denies"                cpdeny "python3 is not on PATH"
 cpg "git push" "$W/cpout" "$W/cpout" 0 1 "$W/cpbin"
 t  "clone-push-gate: python3 absent away from a hub is silent"        cpsilent
+cpg "cd $C@w && git rev-parse --show-toplevel && git push -u origin w" "$C" "$CPH" 0 1
+t  "clone-push-gate: a settled cd into a hub worktree is gated there"   cpdeny "Test failed in $C@w"
+tf "clone-push-gate: a settled cd leaves the stale cwd's main worktree ungated" cpran "test $C sh ../../test.sh"
 cpg "cd $CPH && git push" "$C" "$CPH" 0 1
-t  "clone-push-gate: a cwd left in a clone is gated beside the cd target (accepted)" cpdeny "Test failed in $C"
+t  "clone-push-gate: a settled cd out of a clone cwd is not gated there" cpsilent
+cpg "cd $C@w || exit 1; git push" "$C" "$CPH" 0 1
+t  "clone-push-gate: a cd guarded by || exit is gated at its target"   cpdeny "Test failed in $C@w"
+tf "clone-push-gate: a cd guarded by || exit leaves the cwd ungated"    cpran "test $C sh ../../test.sh"
+cpg "$(printf 'cd %s\nif git diff --quiet; then echo clean; fi\ngit push' "$C@w")" "$C" "$CPH" 0 1
+t  "clone-push-gate: a shell keyword after the last cd is gated at the target" cpdeny "Test failed in $C@w"
+tf "clone-push-gate: a shell keyword after the last cd leaves the cwd ungated" cpran "test $C sh ../../test.sh"
+cpg "cd $CPH && cd repos/c@w && git push" "$C" "$CPH" 0 1
+t  "clone-push-gate: two cds joined by && are gated at the last"       cpdeny "Test failed in $C@w"
+tf "clone-push-gate: two cds joined by && leave the cwd ungated"       cpran "test $C sh ../../test.sh"
+mkdir -p "$W/cpsym/inner" "$W/cpsym/sub" "$W/cpnox" "$C@w/-" "$C@w/+1" "$C@w/=x" "$C@w/~-"; chmod 600 "$W/cpnox"; ln -s "$W/cpsym/inner" "$CPH/lnk"
+# A chain that is not settled keeps the cwd beside the cd target (accepted over-detection).
+for cpm in "(cd $C@w && git status); git push" "cd $C@w & git push" "cd $C@w | cat; git push" \
+    "cd $C@w; cd -; git push" "cd $C@w; popd; git push" "cd $C@w || git push" \
+    "cd $C@w; X=1 cd $C; git push" "cd $C@w; . ./x.sh; git push" "cd $C@w >/nonexistent/x; git push" \
+    "cd $C@w extra; git push" "echo a\\; cd $C@w; git push" "$(printf 'echo hi \\\ncd %s; git push' "$C@w")" \
+    "$(printf 'cd %s\r\ngit push' "$C@w")" "$(printf 'cd\302\240%s; git push' "$C@w")" \
+    "cd $C@w; { git status; }; git push" "cd $C@w; echo \`date\`; git push" "cd $C@w; echo \$HOME; git push" \
+    "git commit -m 'x; cd $C@w now' && git push" \
+    "$(printf 'git status # ; cd %s\ngit push' "$C@w")" \
+    "ls /nonexistent && cd $C@w; git push" "git diff --quiet || cd $C@w; git push" \
+    "$(printf 'ls /nonexistent &&\ncd %s\ngit push' "$C@w")" \
+    "$(printf 'ls /nonexistent && \\\n\ncd %s; git push' "$C@w")" "git fetch || cd $C@w && git push" \
+    "ls /nonexistent && cd $C@w || true && git push" "$(printf 'cat <<EOF\ncd %s\nEOF\ngit push' "$C@w")" \
+    "git commit -m \"x; cd $C@w now\" && git push" "cd $CPH/nope; cd ../repos/c@w; git push" \
+    "$(printf 'if test -f nofile; then\n  cd %s\nfi\ngit push' "$C@w")" "cd $CPH/nope/../repos/c@w; git push" \
+    "cd $CPH/lnk/../sub; git push" "cd $C@w; c'd' $C; git push" "cd $C@w; c\\d $C; git push" \
+    "cd $C@w; chdir $C; git push" "cd $C@w; pushd $C; git push" "cd $C@w; source ./x.sh; git push" \
+    "cd $C@w; X=1 . ./x.sh; git push" "cd $C@w; cd +1; git push" "cd $C@w; cd =x; git push" \
+    "cd $C@w; cd ~-; git push"; do
+  cpg "$cpm" "$C" "$CPH" 0 1
+  t  "clone-push-gate: an unsettled chain keeps the cwd: $(printf '%s' "$cpm" | head -n1)" cpdeny "Test failed in $C (\`"
+done
+if [ "$(id -u)" != 0 ]; then
+  cpg "cd $W/cpnox; git push" "$C" "$CPH" 0 1
+  t  "clone-push-gate: a cd into an unsearchable directory keeps the cwd" cpdeny "Test failed in $C (\`"
+fi
 cpg "cd $CPH/missing; git -C repos/c push" "$CPH" "$CPH" 0 1
 t  "clone-push-gate: a cd to a missing directory falls back to the cwd" cpdeny "Test failed in $C"
 cpg "$(printf 'git -C repos/c commit -m "doc the <<EOF form"\ngit -C repos/c push')" "$CPH" "$CPH" 0 1
