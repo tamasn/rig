@@ -35,6 +35,11 @@ after review.
   policy, merge-base against the fetched base. An empty three-dot range once silently
   disabled review for every `direct` repo — the trap is the local base against itself:
   once `direct` work is *on* the base, `<base>...HEAD` is `A...A`, nothing.
+- On every range, fix-scoped and final passes included, the driver also runs
+  `tools/base-pass-check.sh` in the background with the repo's `TEST_CMD` and `TEST_PATHS`
+  (`mechanics/config.md` §The settings). `base-pass-check.py`'s header owns the call and the
+  report; its output goes to triage, never into the reviewer's brief. The reviewer judges each
+  `# pins-existing:` reason the diff adds.
 - Every finding cites a `file:line` the diff adds or changes. Defects in untouched code go
   on a separate pre-existing list — reported, never mixed into the change's findings.
   Without this attribution, finding count scales with corpus size, and a reviewer with
@@ -51,8 +56,9 @@ after review.
 The driver triages the findings into two buckets:
 
 - **Mechanical** — the fix is objectively machine-verifiable: doesn't compile, test fails,
-  broken reference, missing required field, typo-grade. Fix immediately; re-running the
-  verification gate is the proof. The bucket is self-policing: a fix whose correctness the
+  broken reference, missing required field, typo-grade, a case `tools/base-pass-check.sh`
+  flags. Fix immediately; re-running the verification gate is the proof, and for a flagged
+  case the tool's re-run against the same code base. The bucket is self-policing: a fix whose correctness the
   gate cannot prove is by definition structural.
 - **Structural** — everything requiring judgment. Never fixed unilaterally. Present the
   full list to the user with a recommendation per finding, in the approval form of `loop.md`

@@ -800,6 +800,59 @@ MD
   || { echo "FAIL backlog: current vocabulary stays silent"; FAIL=$((FAIL+1)); }
 t  "backlog: --check passes on the current vocabulary"  ../backlog.sh "$H" --check
 rm -rf "$TAGDIR-ok"; ../backlog.sh "$H" >/dev/null 2>&1
+# Summaries are read from the committed tree, not the working tree: the hub's main
+# checkout is shared across sessions, and a rebuild there once carried another session's
+# uncommitted deferred item into a pushed index its committed sources do not produce
+# (found live). The non-git fixture hub above exercises the working-tree fallback, which
+# must announce itself — on stdout: stderr stays violations-only.
+../backlog.sh "$H" 2>/dev/null | grep -q 'NOTE — no committed tree' \
+  && echo "PASS backlog: non-git hub falls back to working tree with a NOTE" && PASS=$((PASS+1)) \
+  || { echo "FAIL backlog: non-git hub falls back to working tree with a NOTE"; FAIL=$((FAIL+1)); }
+GH="$W/hub-git"; GTASK="$GH/specs/repo-docs/r1/tasks/T-eeeeeeeeeeee"; mkdir -p "$GTASK"
+cat > "$GTASK/summary.md" << 'MD'
+---
+ID: T-eeeeeeeeeeee
+Slug: committed-task
+Scope: area — kw
+Status: done
+---
+## Deferred
+- [open] Committed item still to do.
+MD
+git -C "$GH" init -q
+git -C "$GH" add -A
+git -C "$GH" -c user.name=t -c user.email=t@t commit -qm fixture
+echo '- [open] Dirty item from another session.' >> "$GTASK/summary.md"
+GNEW="$GH/specs/repo-docs/r1/tasks/T-ffffffffffff"; mkdir -p "$GNEW"
+cat > "$GNEW/summary.md" << 'MD'
+---
+ID: T-ffffffffffff
+Slug: untracked-task
+Scope: area — kw
+Status: done
+---
+## Deferred
+- [open] Untracked item from an uncommitted task dir.
+MD
+../backlog.sh "$GH" 2>"$W/backlog.err" >"$W/backlog.out"
+grep -q 'Committed item' "$GH/specs/backlog.md" \
+  && ! grep -q 'Dirty item' "$GH/specs/backlog.md" \
+  && ! grep -q 'Untracked item' "$GH/specs/backlog.md" \
+  && echo "PASS backlog: uncommitted summary edits are not indexed" && PASS=$((PASS+1)) \
+  || { echo "FAIL backlog: uncommitted summary edits are not indexed"; FAIL=$((FAIL+1)); }
+[ ! -s "$W/backlog.err" ] && ! grep -q 'NOTE' "$W/backlog.out" \
+  && echo "PASS backlog: git hub rebuild warns nothing, emits no fallback NOTE" && PASS=$((PASS+1)) \
+  || { echo "FAIL backlog: git hub rebuild warns nothing, emits no fallback NOTE"; FAIL=$((FAIL+1)); }
+# A dirty working tree must not make the just-rebuilt index look stale either: --check
+# derives from HEAD, so it stays OK until the summary edit is actually committed.
+t  "backlog: --check passes over dirty summaries"   ../backlog.sh "$GH" --check
+git -C "$GH" add -A
+git -C "$GH" -c user.name=t -c user.email=t@t commit -qm dirty-now-committed
+tf "backlog: --check stale once the edit is committed" ../backlog.sh "$GH" --check
+../backlog.sh "$GH" >/dev/null
+grep -q 'Dirty item' "$GH/specs/backlog.md" && grep -q 'Untracked item' "$GH/specs/backlog.md" \
+  && echo "PASS backlog: committed edits reach the index on rebuild" && PASS=$((PASS+1)) \
+  || { echo "FAIL backlog: committed edits reach the index on rebuild"; FAIL=$((FAIL+1)); }
 
 # --- verify-gate hook template ---
 VG="$(cd ../../skills/project-bootstrap && pwd)/verify-gate-hook-template.sh"
@@ -5576,6 +5629,128 @@ VC=$(printf 'plugins/rig/doc.md\0plugins/rig/skills/work/SKILL.md\0' | verbcite 
 [ "$VC" = "$(printf 'plugins/rig/doc.md:1: bare /work\nplugins/rig/doc.md:1: unknown verb /rig:gone\ncited 2')" ] \
   && echo "PASS plugins: the verb-citation check catches a bare and an unknown verb" && PASS=$((PASS+1)) \
   || { echo "FAIL plugins: the verb-citation check catches a bare and an unknown verb ($VC)"; FAIL=$((FAIL+1)); }
+
+# --- base-pass-check ---
+# A fixture repo whose suite prints PASS/FAIL lines. The head changes the code and adds cases;
+# each class of the report is planted once and asserted by its own line.
+BP="$W/bpc"; git init -q "$BP"; mkdir -p "$BP/t" "$W/bpctmp"
+bpg() { git -C "$BP" -c user.email=t@t -c user.name=t "$@"; }
+printf 'v() { echo old; }\n' > "$BP/lib.sh"; printf 'u=1\n' > "$BP/util.sh"
+printf 'echo helper\n' > "$BP/t/old.sh"
+printf '%s\n' "ok \"renamed file case\" 'true'" > "$BP/t/keep.sh"
+cat > "$BP/t/run.sh" << 'SUITE'
+. ./lib.sh
+ok() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1 (exit 1)"; fi; }
+okp() { ok "prefixed: $1" "$2"; }
+ok "existing x case passes" 'true'
+. ./t/keep.sh
+SUITE
+bpg add -A; bpg commit -qm base; BPB=$(bpg rev-parse HEAD)
+printf 'v() { echo new; }\n' > "$BP/lib.sh"; printf 'echo extra\n' > "$BP/extra.sh"; bpg rm -q t/old.sh
+bpg mv util.sh utils.sh; bpg mv t/keep.sh t/kept.sh; sed 's#t/keep.sh#t/kept.sh#' "$BP/t/run.sh" > "$W/bpcrun" && cp "$W/bpcrun" "$BP/t/run.sh"
+# A heredoc line opening with "++ " must not read as a file header; a path git tab-ends or quotes is still read.
+printf '%s\n' "cat << 'X' >/dev/null" '++ counter' X "ok \"case after a plus-plus line\" 'true'" > "$BP/t/more cases.sh"
+printf '%s\n' "ok \"case in a quoted path\" 'true'" > "$BP/t/q\"x.sh"
+printf '%s\n' "ok \"case in a carriage-return path\" 'true'" > "$BP/t/cr$(printf '\r')x.sh"
+cat >> "$BP/t/run.sh" << 'SUITE'
+. "./t/more cases.sh"
+. './t/q"x.sh'
+. "./t/cr$(printf '\r')x.sh"
+okp "wrapped case name" 'true'
+ok "new value is reported" '[ "$(v)" = new ]'
+[ -n "$(v)" ] && echo "PASS value is non-empty always" || echo "FAIL value is non-empty always"
+# pins-existing: the old contract must keep holding
+# a plain comment line between the pin and its case
+ok "old entry point still answers" '[ -n "$(v)" ]'
+ok "trailing pin also exempts" 'true'  # pins-existing: kept on purpose
+ok "an empty pin exempts nothing" 'true'  # pins-existing:
+# pins-existing: a real pin above an empty trailing one
+ok "an empty trailing pin defers to the one above" 'true'  # pins-existing:
+ok 'single quoted case name' 'true'
+ok "say \"hi\" loudly when asked" 'true'
+ok "the stale helper is gone" '[ ! -e t/old.sh ]'
+ok "first string names this case" true "existing x case passes"
+echo "existin"
+[ "$(v)" = new ] || exit 0
+ok "reached only past the gate line" 'true'
+SUITE
+bpg add -A; bpg commit -qm head; BPH=$(bpg rev-parse HEAD)
+bpc() { TMPDIR="$W/bpctmp" TEST_CMD="sh t/run.sh" TEST_PATHS="t" ../base-pass-check.sh -C "$BP" "$@"; }
+BO=$(bpc "$BPB..$BPH" 2>&1); BRC=$?
+bpl() { local name="$1" want="$2" line="$3"
+  if [ "$BRC" = 3 ] && { printf '%s\n' "$BO" | grep -qxF -- "$line"; [ $? = "$want" ]; }; then
+    echo "PASS base-pass-check: $name"; PASS=$((PASS+1))
+  else echo "FAIL base-pass-check: $name"; FAIL=$((FAIL+1)); fi }
+bpl "a case passing at the code base is flagged, PASS prefix stripped" 0 "flagged: value is non-empty always  [t/run.sh:11]"
+bpl "a case failing at the code base is not flagged" 1 "flagged: new value is reported  [t/run.sh:10]"
+bpl "a selector inside a longer name selects it" 0 "flagged: prefixed: wrapped case name  [t/run.sh:9]"
+bpl "a pin in the comment block above exempts" 0 "exempt (PASS at the code base): old entry point still answers  [t/run.sh:14] — the old contract must keep holding"
+# pins-existing: covers the non-empty why rule, which predates this case
+bpl "an empty pin exempts nothing" 0 "flagged: an empty pin exempts nothing  [t/run.sh:16]"
+# pins-existing: covers the walk past an empty trailing pin, which predates this case
+bpl "an empty trailing pin defers to the pin above" 0 "exempt (PASS at the code base): an empty trailing pin defers to the one above  [t/run.sh:18] — a real pin above an empty trailing one"
+bpl "a trailing pin exempts" 0 "exempt (PASS at the code base): trailing pin also exempts  [t/run.sh:15] — kept on purpose"
+bpl "a single-quoted selector selects" 0 "flagged: single quoted case name  [t/run.sh:19]"
+bpl "an escaped quote is unescaped" 0 'flagged: say "hi" loudly when asked  [t/run.sh:20]'
+bpl "a test file only the base has is deleted" 0 "flagged: the stale helper is gone  [t/run.sh:21]"
+bpl "a later string on the line selects nothing" 1 "flagged: existing x case passes  [t/run.sh:22]"
+bpl "a selector under 8 characters selects nothing" 1 "flagged: existing x case passes  [t/run.sh:23]"
+bpl "a case the base run never reaches has no verdict" 0 "no verdict: reached only past the gate line  [t/run.sh:25]"
+bpl "a line after an added ++ line is read, in a tab-ended path" 0 "flagged: case after a plus-plus line  [t/more cases.sh:4]"
+bpl "a path git quotes is read" 0 'flagged: case in a quoted path  [t/q"x.sh:1]'
+bpl "a quoted path's escapes are undone" 0 "$(printf 'flagged: case in a carriage-return path  [t/cr\rx.sh:1]')"
+bpl "a renamed test file adds no case" 1 "flagged: renamed file case  [t/kept.sh:1]"
+bpl "a code file the range adds is noticed" 0 "notice: extra.sh is new in the range: its cases fail at the code base trivially"
+bpl "a code file the range changes is not noticed" 1 "notice: lib.sh is new in the range: its cases fail at the code base trivially"
+bpl "a code file the range renames is not noticed" 1 "notice: utils.sh is new in the range: its cases fail at the code base trivially"
+bpl "the count line, a suffixed FAIL line counted as failing" 0 "base-pass-check: 10 flagged, 3 exempt, 1 no verdict, 1 fail at the code base"
+[ "$BRC" = 3 ] && [ "$(git -C "$BP" worktree list | wc -l | tr -d ' ')" = 1 ] \
+  && [ -z "$(git -C "$BP" status --porcelain)" ] && [ -z "$(ls -A "$W/bpctmp")" ] \
+  && { echo "PASS base-pass-check: worktrees and temp dir removed, the clone untouched"; PASS=$((PASS+1)); } \
+  || { echo "FAIL base-pass-check: worktrees and temp dir removed, the clone untouched"; FAIL=$((FAIL+1)); }
+# -C a subdirectory: TEST_PATHS still resolve from the top of the repo.
+BO=$(TMPDIR="$W/bpctmp" TEST_CMD="sh t/run.sh" TEST_PATHS="t" ../base-pass-check.sh -C "$BP/t" "$BPB..$BPH" 2>&1); BRC=$?
+bpl "-C a subdirectory reads TEST_PATHS from the top" 0 "base-pass-check: 10 flagged, 3 exempt, 1 no verdict, 1 fail at the code base"
+# A three-dot range takes the merge-base: from a side branch that already holds the new code, the
+# code base is the fork point, where the new value is still absent.
+bpg checkout -q -b side "$BPB"; printf 'v() { echo new; }\n' > "$BP/lib.sh"; bpg commit -qam side
+BPS=$(bpg rev-parse HEAD); bpg checkout -q --detach "$BPH"
+BO=$(bpc "$BPS...$BPH" 2>&1); BRC=$?
+bpl "a three-dot range runs at the merge-base" 0 "base-pass-check: 10 flagged, 3 exempt, 1 no verdict, 1 fail at the code base"
+# A test-only fix: refused without --base; with it, the rewritten case runs on the original code.
+sed 's/\[ -n "\$(v)" \] \&\&/[ "$(v)" = new ] \&\&/' "$BP/t/run.sh" > "$W/bpcrun" && cp "$W/bpcrun" "$BP/t/run.sh"
+bpg commit -qam rewrite; BPR=$(bpg rev-parse HEAD)
+BO=$(bpc "$BPH..$BPR" 2>&1); BRC=$?
+[ "$BRC" = 2 ] && printf '%s' "$BO" | grep -q 'changes only test files' \
+  && { echo "PASS base-pass-check: a test-only range without --base exits 2"; PASS=$((PASS+1)); } \
+  || { echo "FAIL base-pass-check: a test-only range without --base exits 2 (got $BRC)"; FAIL=$((FAIL+1)); }
+BO=$(bpc --base "$BPB" "$BPH..$BPR" 2>&1); BRC=$?
+[ "$BRC" = 0 ] && printf '%s\n' "$BO" | grep -qxF "base-pass-check: 0 flagged, 0 exempt, 0 no verdict, 1 fail at the code base" \
+  && { echo "PASS base-pass-check: --base runs a rewritten case on the code it guards"; PASS=$((PASS+1)); } \
+  || { echo "FAIL base-pass-check: --base runs a rewritten case on the code it guards (got $BRC)"; FAIL=$((FAIL+1)); }
+# Unconfigured, each setting alone; a head run with no verdict lines; a bad call.
+bpe() { local name="$1" want="$2"; shift 2; BO=$("$@" 2>&1); BRC=$?
+  if [ "$BRC" = 2 ] && printf '%s' "$BO" | grep -q -- "$want" && ! printf '%s' "$BO" | grep -q Traceback; then
+    echo "PASS base-pass-check: $name"; PASS=$((PASS+1))
+  else echo "FAIL base-pass-check: $name (got $BRC)"; FAIL=$((FAIL+1)); fi }
+bpe "an empty TEST_PATHS is unconfigured" unconfigured env TEST_CMD="sh t/run.sh" TEST_PATHS="" ../base-pass-check.sh -C "$BP" "$BPB..$BPH"
+bpe "an empty TEST_CMD is unconfigured" unconfigured env TEST_CMD="" TEST_PATHS="t" ../base-pass-check.sh -C "$BP" "$BPB..$BPH"
+bpe "a head run with no verdict lines exits 2" "no PASS/FAIL lines" env TEST_CMD="true" TEST_PATHS="t" ../base-pass-check.sh -C "$BP" "$BPB..$BPH"
+bpe "a revision that is no range exits 2" "not a range" bpc "$BPH"
+bpe "an empty range exits 2" "changes no file" bpc "$BPH..$BPH"
+bpe "an unknown option exits 2" "unknown option" bpc --bsae "$BPB" "$BPB..$BPH"
+# A signal mid-run: the suites are killed, not waited out, the worktrees removed, the exit is 2.
+TMPDIR="$W/bpctmp" TEST_CMD="sleep 30 & echo \$! >> '$W/bpcgo'; wait; echo 'PASS never'" TEST_PATHS="t" \
+  ../base-pass-check.sh -C "$BP" "$BPB..$BPH" > "$W/bpcsig" 2>&1 & BPP=$!
+for _ in $(seq 100); do [ "$(cat "$W/bpcgo" 2>/dev/null | wc -l)" -ge 2 ] && break; sleep 0.1; done
+BT=$(date +%s); kill -TERM "$BPP"; wait "$BPP"; BRC=$?; BT=$(( $(date +%s) - BT ))
+# The sleeps are the suites' children: only a kill of each whole group reaches them.
+for _ in $(seq 20); do BLIVE=""; for p in $(cat "$W/bpcgo"); do kill -0 "$p" 2>/dev/null && BLIVE=1; done
+  [ -z "$BLIVE" ] && break; sleep 0.1; done
+[ "$BRC" = 2 ] && grep -q 'stopped by signal' "$W/bpcsig" && [ "$(git -C "$BP" worktree list | wc -l | tr -d ' ')" = 1 ] \
+  && [ -z "$(ls -A "$W/bpctmp")" ] && [ "$BT" -lt 10 ] && [ -z "$BLIVE" ] \
+  && { echo "PASS base-pass-check: a signal stops the run and removes the worktrees"; PASS=$((PASS+1)); } \
+  || { echo "FAIL base-pass-check: a signal stops the run and removes the worktrees (got $BRC)"; FAIL=$((FAIL+1)); }
 
 echo; echo "== $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]
