@@ -2,6 +2,27 @@
 
 What changed in each release of rig, newest first.
 
+## 0.3.0 — 2026-11-30
+
+Fixes and one new setting. Update the plugin, then re-run `install-registry-guard.sh` in each
+project where you installed the registry guard.
+
+- The registry and close guard hooks now start from a project path that contains a space.
+  `install-registry-guard.sh` wrote each guard's PreToolUse entry as a shell-form command with
+  an unquoted `${CLAUDE_PROJECT_DIR}`, so a space in the path split the command and the hook
+  never ran. It now writes the entry in exec form (`"args": []`). A re-run puts an entry that
+  an older run wrote into exec form. An entry you edited by hand is still recognized by the
+  hook's filename and left as it is.
+- `tools/docs-scan.py` now checks the pointers in the tier guide of `tasks/` and
+  `design-documents/`: the `AGENTS.md` there, or a `CLAUDE.md` that is not a symlink. Before,
+  the scan skipped those directories whole, so dead or old-form pointers in their guides passed
+  a clean audit. Task records and design documents are still skipped. A docs audit may now
+  report pointers it missed before.
+- New setting, Leak-gate hub word (`LEAK_GATE_HUB_WORD`, in a repo's `env` in `mani.yaml`).
+  `allow` turns off the leak gate's warning on the word "hub" toward a repo whose own docs
+  define the term. Every blocking check still runs there, and every other repo keeps the
+  warning.
+
 ## 0.2.0 — 2026-11-30
 
 A new check in the review step. Update the plugin. To turn the check on in a repo, set its

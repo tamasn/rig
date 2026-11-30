@@ -90,7 +90,9 @@ for G in registry-guard close-guard; do
 HOOK_CMD='${CLAUDE_PROJECT_DIR}/.claude/hooks/'"$G"'-hook.sh'
 # Idempotence matches on the hook FILENAME, not the exact command string: hand-written
 # or older-format entries ("$CLAUDE_PROJECT_DIR/..." vs ${...}) must not duplicate on
-# re-run (found live, 2026-08-26).
+# re-run (found live, 2026-08-26). The entry is exec form ("args": [], Claude Code 2.1.139+),
+# as the verify gate's is: no shell splits a project path with a space. A re-run puts an
+# entry holding exactly HOOK_CMD in exec form; any other matching entry is left as it is.
 HOOK_NAME="$G-hook.sh"
 if command -v python3 >/dev/null 2>&1; then
   SETTINGS="$SETTINGS" HOOK_CMD="$HOOK_CMD" HOOK_NAME="$HOOK_NAME" python3 - <<'PY'
@@ -105,9 +107,13 @@ hooks = data.setdefault("hooks", {})
 pre = hooks.setdefault("PreToolUse", [])
 cmd = os.environ["HOOK_CMD"]
 name = os.environ["HOOK_NAME"]
+for m in pre:
+    for h in m.get("hooks", []):
+        if h.get("command") == cmd and h.get("args") is None:
+            h["args"] = []
 if not any(name in h.get("command", "") for m in pre for h in m.get("hooks", [])):
     pre.append({"matcher": "Bash",
-                "hooks": [{"type": "command", "command": cmd}]})
+                "hooks": [{"type": "command", "command": cmd, "args": []}]})
 with open(p, "w") as f:
     json.dump(data, f, indent=2)
     f.write("\n")
@@ -116,9 +122,11 @@ elif command -v jq >/dev/null 2>&1; then
   [ -f "$SETTINGS" ] || printf '{}\n' > "$SETTINGS"
   TMP="$SETTINGS.tmp.$$"
   jq --arg hc "$HOOK_CMD" --arg hn "$HOOK_NAME" '
-    if any((.hooks.PreToolUse // [])[].hooks[]?; .command | contains($hn)) then .
+    (if .hooks.PreToolUse then .hooks.PreToolUse |= map(if .hooks then .hooks |= map(
+      if .command == $hc and .args == null then .args = [] else . end) else . end) else . end)
+    | if any((.hooks.PreToolUse // [])[].hooks[]?; .command | contains($hn)) then .
     else .hooks.PreToolUse = ((.hooks.PreToolUse // [])
-      + [{matcher: "Bash", hooks: [{type: "command", command: $hc}]}]) end
+      + [{matcher: "Bash", hooks: [{type: "command", command: $hc, args: []}]}]) end
   ' "$SETTINGS" > "$TMP" && mv "$TMP" "$SETTINGS"
 else
   echo "FAIL: neither python3 nor jq available to merge the $G hook into $SETTINGS — the hub has NO $G" >&2

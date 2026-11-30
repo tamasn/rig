@@ -123,7 +123,10 @@ dir, a sink entry), so the generic layout the corpus documents passes; the hub n
 the running user's home (the gate runs on each person's machine, so each blocks their own;
 /home/node and the like pass).
 Warn (additionalContext, never "allow"; stderr in git mode): the word "hub" outside the hub's
-repo keys. \\n, \\r and \\t escapes in any surface are read as spaces.
+repo keys — except toward a repo whose mani.yaml project env sets LEAK_GATE_HUB_WORD: allow. That
+is set where "hub" is the repo's own documented vocabulary, so its readers have the referent and
+the warning fires on correct text, which gets it ignored; every block above still applies there.
+\\n, \\r and \\t escapes in any surface are read as spaces.
 Out of reach: a pointer to hub-side state by slug or naming nothing, unless it uses the word
 "hub"; core/review.md §Scope by artifact checks for those.
 
@@ -282,7 +285,7 @@ class Hub:
         m = re.search(r"Task prefix\W*\s*([A-Z][A-Z0-9]*)", agents)
         if m:
             prefixes.add(m.group(1))
-        self.keys, self.urls, self.paths = {self.name}, {}, {}
+        self.keys, self.urls, self.paths, self.word_allow = {self.name}, {}, {}, set()
         mani = os.path.join(root, "mani.yaml")
         if os.path.isfile(mani):
             key, in_projects = None, False
@@ -307,6 +310,9 @@ class Hub:
                 m = re.match(r"^\s+TASK_PREFIX:\s*['\"]?([A-Za-z0-9]+)", line)
                 if m:
                     prefixes.add(m.group(1).upper())
+                m = re.match(r"^\s+LEAK_GATE_HUB_WORD:\s*['\"]?([A-Za-z]+)", line)
+                if in_projects and key and m and m.group(1).lower() == "allow":
+                    self.word_allow.add(key)
         self.prefixes = sorted(prefixes, key=len, reverse=True)
         self.id_re = re.compile(
             r"(?<![A-Za-z0-9])(" + "|".join(map(re.escape, self.prefixes)) + r")-([0-9a-z]+)(?![0-9A-Za-z])", re.I)
@@ -351,7 +357,16 @@ class Hub:
                 return True
         return False
 
-    def scan(self, text):
+    def word_ok(self, dirs):
+        """True when one of dirs lies in a repo whose mani.yaml env sets LEAK_GATE_HUB_WORD: allow."""
+        real = [os.path.realpath(d) for d in dirs if d]
+        for key in self.word_allow:
+            root = os.path.realpath(self.paths.get(key, os.path.join(self.root, "repos", key)))
+            if any(c == root or c.startswith(root + os.sep) for c in real):
+                return True
+        return False
+
+    def scan(self, text, word_ok=False):
         """Return (blocks, warns): lists of (matched text, class)."""
         blocks = []
         for m in self.id_re.finditer(text):
@@ -366,7 +381,7 @@ class Hub:
             blocks += [(m.group(0), "home-directory path") for m in HOME_PATH.finditer(text)]
         allow = {k.lower() for k in self.keys}
         warns = []
-        for m in HUB_WORD.finditer(text):
+        for m in [] if word_ok else HUB_WORD.finditer(text):
             a, b = m.start(), m.end()
             while a > 0 and text[a - 1] in TOKEN_CH:
                 a -= 1
@@ -387,10 +402,10 @@ def hub_of(root):
     return _HUBS[root]
 
 
-def scan_surfaces(h, surfaces):
+def scan_surfaces(h, surfaces, word_ok=False):
     blocks, warns = [], []
     for where, text in surfaces:
-        b, w = h.scan(re.sub(r"\\[nrt]", " ", text))
+        b, w = h.scan(re.sub(r"\\[nrt]", " ", text), word_ok)
         blocks += [(where, t, c) for t, c in b]
         warns += [(where, t, c) for t, c in w]
     return blocks, warns
@@ -423,6 +438,13 @@ def gate_hub(d):
         if hub:
             return hub, ctx
     return None, None
+
+
+def clone_dirs(ctx):
+    """Where the gated repo lives: the git common dir's owner (a linked worktree's clone), and the
+    worktree top, for Hub.word_ok."""
+    common = (git(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir") or "").strip()
+    return dedupe(([owner_of(common)] if common else []) + [ctx[0]])
 
 
 def clone_dir(h, key):
@@ -599,7 +621,8 @@ def git_mode(argv):
             surfaces = push_surfaces(ctx, args[0], sys.stdin.read().splitlines())
         else:
             raise RuntimeError("unknown hook event " + event)
-        blocks, warns = scan_surfaces(hub_of(hub), surfaces)
+        h = hub_of(hub)
+        blocks, warns = scan_surfaces(h, surfaces, h.word_ok(clone_dirs(ctx)))
     except Exception as e:
         try:
             env_gd = os.environ.get("GIT_DIR")
@@ -879,7 +902,9 @@ def evaluate(cmd, cwd):
                 elif unreadable(masked, a, end, piped):
                     blocks += [("gh pr " + m.group(2), x, UNREAD) for x in unreadable(masked, a, end, piped)]
                 else:
-                    b, w = scan_surfaces(hub_of(hub), gh_surfaces(cmd, masked, m, end, cwd))
+                    gh_hub = hub_of(hub)
+                    b, w = scan_surfaces(gh_hub, gh_surfaces(cmd, masked, m, end, cwd),
+                                         gh_hub.word_ok(clone_dirs(ctx)))
                     blocks, warns = blocks + b, warns + w
             if all(b in missing for b in need) and hub_from_cwd:
                 hint = (" — no checkout of %s at its mani.yaml path, as repos/<key>@*, or in the main hub; "

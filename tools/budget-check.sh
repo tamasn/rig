@@ -55,9 +55,11 @@ case "$MODE" in
   # operative content with nowhere else to live — config.md is the authority for hook homes.
   # Trimmed in place rather than paid for elsewhere: the §How to read evidence about absent
   # blocks was the trim candidate and was kept, being the rationale for the rule beside it.
+  # config.md 506 -> 534 (2026-11-30): §The settings gained the Leak-gate hub word row; the file
+  # was at its cap, and config.md is the settings registry — the row has nowhere else to live.
   # config.md 490 -> 506 (2026-11-29): §The settings gained the Test paths row; the file was at
   # 488. The user chose the raise over a trim.
-  check "$U/mechanics/registry.md" 440; check "$U/mechanics/config.md" 506
+  check "$U/mechanics/registry.md" 440; check "$U/mechanics/config.md" 534
   # the former always-loaded file 600 -> 650 (2026-10-06): §Collaboration gained the boundary that style
   # rules govern form, never whether required content is shown, and the recap definition. It
   # is operative and has to live in the always-loaded tier, where every style rule is met.

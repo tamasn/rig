@@ -36,6 +36,8 @@ tool replaced in part with U+FFFD.
 POINTERS. Every .md under specs/ plus the root AGENTS.md, except tasks/ and design-documents/
 (records of what was true when written: core/loop.md), loop-telemetry/ (run reports, records
 likewise), specs/backlog.md (derived from task dirs), specs/epics/ and symlinks. Fenced blocks are skipped: they illustrate.
+The tier guide directly in tasks/ or design-documents/, its AGENTS.md or a CLAUDE.md that is no
+symlink, is read: it is a live doc, not a record.
 These forms are decidable:
   - a relative markdown link: the file exists and, for a .md target, the #anchor is an explicit
     {#id}, an id= attribute or a heading (a text line above a row of = or - counts as one).
@@ -158,6 +160,8 @@ def encoding(hub, rel):
 SUPERSEDES = "**Supersedes:**"
 SUPERSEDES_LINES = 5   # the line counts only within an entry's first five lines
 RECORDS = ("tasks", "design-documents", "loop-telemetry")
+TIER_GUIDES = ("AGENTS.md", "CLAUDE.md")
+GUIDED = ("tasks", "design-documents")
 CORPUS = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 SKILLS = "~/.claude/skills/"
 RIG = "~/.rig/"
@@ -374,7 +378,9 @@ class Hub:
     def pointer_files(self):
         for rel in text_files(self.root):
             parts = rel.split(os.sep)
-            if rel.endswith(".md") and not set(parts[:-1]) & set(RECORDS) \
+            guide = len(parts) > 1 and parts[-2] in GUIDED and parts[-1] in TIER_GUIDES
+            dirs = parts[:-2] if guide else parts[:-1]
+            if rel.endswith(".md") and not set(dirs) & set(RECORDS) \
                     and rel != os.path.join("specs", "backlog.md") \
                     and os.path.join(self.root, rel) not in self.superseded:
                 yield rel

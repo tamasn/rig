@@ -16,6 +16,7 @@ Workflow settings, their homes, and how to read them. The hub-hosted `AGENTS.md`
 | Test paths | empty = `tools/base-pass-check.sh` reports unconfigured | `## AI Workflow Settings` (projected to `env`) |
 | Task prefix | derived 2–6 letter tag, stable once chosen | `mani.yaml` `env.TASK_PREFIX`; hub tier: `## Hub Settings` |
 | Docs structure version | current value: `tools/structure-versions` | `mani.yaml` `env.DOCS_STRUCTURE_VERSION` |
+| Leak-gate hub word | `warn` | `mani.yaml` `env.LEAK_GATE_HUB_WORD`; `allow` = "hub" is the repo's own documented term, so the word-warn is off toward it (blocks unchanged) |
 
 Two axes: **choice** (user-set — except the structure version, stamped by
 the bootstrap/attach verbs from `tools/structure-versions`) and **storage** (the home vs

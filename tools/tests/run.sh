@@ -1276,6 +1276,31 @@ NC=$(jq '[.hooks.PreToolUse[].hooks[].command | select(contains("close-guard-hoo
 [ "$NR" = "1" ] && [ "$NC" = "1" ] \
   && echo "PASS install-registry-guard: variant spelling not duplicated" && PASS=$((PASS+1)) \
   || { echo "FAIL install-registry-guard: variant spelling not duplicated"; FAIL=$((FAIL+1)); }
+# Exec form, as the verify gate's (ivg_starts): each guard's entry holds the installer's command
+# with "args": [], and that command, substituted as exec form does and run with no shell, starts
+# the hook from a project path with a space. Each hook is swapped for a stub that leaves a marker.
+rgi_starts() { local d="$1" G c
+  for G in registry-guard close-guard; do
+    c="$(jq -r --arg c "\${CLAUDE_PROJECT_DIR}/.claude/hooks/$G-hook.sh" '[.hooks.PreToolUse[] | .hooks[]?
+      | select(.command == $c)] | select(length == 1)[0] | select(.args == []) | .command' "$d/.claude/settings.json")" || return 1
+    [ -n "$c" ] || return 1
+    printf '#!/bin/sh\ntouch "$CLAUDE_PROJECT_DIR/ran-%s"\n' "$G" > "$d/.claude/hooks/$G-hook.sh"
+    rm -f "$d/ran-$G"; CLAUDE_PROJECT_DIR="$d" "${c/'${CLAUDE_PROJECT_DIR}'/$d}" </dev/null >/dev/null 2>&1
+    [ -e "$d/ran-$G" ] || return 1
+  done; }
+for rgp in python3 jq; do
+  case "$rgp" in python3) RGPATH="$PATH" ;; jq) RGPATH="$IVNP" ;; esac
+  HUBS="$W/rg sp-$rgp/hub"; mkdir -p "$HUBS"; git init -q "$HUBS"; PATH="$RGPATH" rgi "$HUBS"
+  t "install-registry-guard($rgp): a fresh install in a path with a space starts both hooks in exec form" rgi_starts "$HUBS"
+  # An entry an older installer wrote (no args) is put in exec form, not duplicated; a hand-written
+  # spelling is left as it is.
+  HUBS="$W/rg sp-$rgp/old"; mkdir -p "$HUBS/.claude"; git init -q "$HUBS"
+  printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"${CLAUDE_PROJECT_DIR}/.claude/hooks/registry-guard-hook.sh"},{"type":"command","command":"${CLAUDE_PROJECT_DIR}/.claude/hooks/close-guard-hook.sh"},{"type":"command","command":"\\"$CLAUDE_PROJECT_DIR\\"/.claude/hooks/registry-guard-hook.sh"}]}]}}\n' > "$HUBS/.claude/settings.json"
+  PATH="$RGPATH" rgi "$HUBS"
+  t "install-registry-guard($rgp): a re-run puts an old entry in exec form" rgi_starts "$HUBS"
+  t "install-registry-guard($rgp): a re-run leaves a hand-written spelling as it is" \
+    jq -e '[.hooks.PreToolUse[].hooks[]] | length == 3 and (map(select(.command | startswith("\""))) == [{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/registry-guard-hook.sh"}])' "$HUBS/.claude/settings.json"
+done
 
 # --- registry-guard hook fires / stays silent ---
 # A UTF-8 locale for the non-UTF-8-path cases; in the C locale they would pass vacuously.
@@ -2667,11 +2692,21 @@ MD
 printf 'A file whose name has a space.\n' > "$CH/specs/system/with space.md"
 # Records and scratch are not judged: each of these carries a dead link.
 mkdir -p "$CH/specs/repo-docs/r1/design-documents" "$CH/specs/repo-docs/r1/loop-telemetry" "$CH/specs/epics/e1"
-for rec in repo-docs/r1/design-documents/src.md repo-docs/r1/loop-telemetry/report.md epics/e1/notes.md; do
+# A guide file inside a task record is still the record's; loop-telemetry/ has no guide carve-out.
+for rec in repo-docs/r1/design-documents/src.md repo-docs/r1/loop-telemetry/report.md epics/e1/notes.md \
+    repo-docs/r1/tasks/RONE-0123456789ab/AGENTS.md repo-docs/r1/loop-telemetry/AGENTS.md; do
   printf '[dead](gone.md)\n' > "$CH/specs/$rec"; done
 printf -- '---\nID: RONE-0123456789ab\n---\nA record: [dead when written](gone.md), 2026-01-09-manual-gone.md.\n\n## Deferred\n\n- [open] A deferred item whose line reaches the backlog with [a dead link](gone.md).\n\n## Learnings\nNone.\n' > "$CT/summary.md"
 ../backlog.sh "$CH" >/dev/null 2>&1
 t   "docs-audit: resolving pointers, unjudged forms and records pass" ../docs-audit.sh "$CH"
+# The tier guide beside the task records or the design documents is a live doc, not a record.
+tguide() { printf '%b\n' "$3" > "$CH/specs/repo-docs/r1/$2"
+  daf "docs-audit: $1" "$CH" "repo-docs/r1/$2:$4"; rm "$CH/specs/repo-docs/r1/$2"; }
+tguide "a dead link in the tasks/ guide fires" tasks/AGENTS.md '[x](gone.md)' "1 — dead link: gone.md"
+tguide "an old-form citation in the tasks/ guide fires" tasks/AGENTS.md 'Per \x60~/.claude/skills/core/loop.md\x60.' \
+  "1 — historical citation in a live doc: ~/.claude/skills/core/loop.md (write ~/.rig/core/loop.md)"
+tguide "a dead link in a tasks/ CLAUDE.md that is no symlink fires" tasks/CLAUDE.md '[x](gone.md)' "1 — dead link: gone.md"
+tguide "a dead link in the design-documents/ guide fires" design-documents/AGENTS.md '[x](gone.md)' "1 — dead link: gone.md"
 # $2 is the planted pointer, written to a doc of its own; $3 the finding, less its path.
 ptr() { printf '%b\n' "$2" > "$CH/specs/system/p.md"
   daf "docs-audit: $1" "$CH" "specs/system/p.md:$3"; rm "$CH/specs/system/p.md"; }
@@ -4266,6 +4301,11 @@ projects:
     url: git@github.com:o/widget-hub.git
     env:
       TASK_PREFIX: WID
+  corpus:
+    path: repos/corpus
+    url: git@github.com:o/corpus.git
+    env:
+      LEAK_GATE_HUB_WORD: allow   # "hub" is this repo's own documented vocabulary
 # a column-0 comment between projects
   late:
     path: repos/late
@@ -4280,6 +4320,11 @@ lgc -m "legacy subject SVC-$X, already on the remote"
 git -C "$LC" push -q origin main 2>/dev/null
 git -C "$LC" worktree add -q "$LH/repos/svc@wt" -b wt >/dev/null 2>&1
 git -C "$LC" worktree add -q "$W/outwt" -b outwt >/dev/null 2>&1
+LCW="$LH/repos/corpus"; git init -q --bare -b main "$W/corpus.git"; git init -q -b main "$LCW"
+git -C "$LCW" remote add origin "$W/corpus.git"
+git -C "$LCW" -c user.email=t@t -c user.name=t commit -q --allow-empty -m base
+git -C "$LCW" push -q origin main 2>/dev/null
+git -C "$LCW" worktree add -q --detach "$LH/repos/corpus@wt" >/dev/null 2>&1
 git init -q "$W/plain"; git init -q "$LH/repos-extra"
 git init -q "$W/elsewhere"; ln -s "$W/elsewhere" "$LH/repos/linked"
 lgreset() { git -C "$LC" checkout -q -f main; git -C "$LC" reset -q --hard origin/main; git -C "$LC" clean -qfd; }
@@ -4391,6 +4436,14 @@ lgm block "a hub repo's docs path ending in /."    "see specs/repo-docs/svc/." "
 lgm pass  "GitHub, HubSpot and a repo key"           "GitHub HubSpot widget-hub"
 lgm warn  "the word hub warns without stopping"      "queued in the hub" "\`hub\` (the word hub)"
 lgm block "a block carries the warning too"          "SVC-$X from the hub" "\`hub\` (the word hub)"
+# The word-hub warn is scoped per repo: mani env LEAK_GATE_HUB_WORD: allow turns it off where
+# "hub" is the repo's own documented vocabulary; every block class still fires there.
+LGD="$LCW" lgm pass "LEAK_GATE_HUB_WORD allow: the word hub does not warn" "queued in the hub"
+LGD="$LH/repos/corpus@wt" lgm pass "the allow covers the repo's linked worktree" "queued in the hub"
+LGD="$LCW" lgm block "the allow lifts no block"      "SVC-$X in the hub" "\`SVC-$X\` (hub ID)"
+[ -z "$GPX" ] || t "leak-gate: the allowed repo's block carries no word-hub warning" \
+  test "${lg_e#*"(the word hub)"}" = "$lg_e"
+LGD="$LCW" lgx pass "a pushed message under the allow" "" lgpush origin main
 lgreset
 # commit-msg carriers.
 printf 'subject SVC-%s\n' "$X" > "$W/lgmsg"
@@ -4569,6 +4622,9 @@ lg deny   "gh pr with a tab before the subcommand"   "$(printf "gh pr\tcreate --
 lg deny   "a gh body on a continuation line"         "$(printf 'gh pr create \\\n --title x \\\n --body "SVC-%s"' "$X")" "" "gh pr text: \`SVC-$X\`"
 lg deny   "text before gh in the command is read"    "echo 'SVC-$X' && gh pr create --title t" "" "gh pr text: \`SVC-$X\`"
 lg warn   "the word hub in PR text warns"            "gh pr create --title 'from the hub'"
+lg silent "the word hub toward an allowed repo"      "gh pr create --title 'from the hub'" "$LCW"
+lg deny   "the allow lifts no block in PR text"      "gh pr create --title 'per SVC-$X'" "$LCW" "gh pr text: \`SVC-$X\` (hub ID)"
+lg silent "gh -R naming the allowed repo"            "gh pr create -R o/corpus --title 'from the hub'" "$LH"
 lg silent "a quoted -F mention in a PR body"         "gh pr create --title t --body 'run git commit -F msg.txt first'"
 lg silent "-R values are dropped from the text"      "gh pr create --repo /$U/$LGU/x --title t"
 lg deny   "-R inside a title is not the repo"        "gh pr create --title 'x -R foo' --body 'SVC-$X'" "" "gh pr text: \`SVC-$X\`"
