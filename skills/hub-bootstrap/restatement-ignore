@@ -1,0 +1,11 @@
+specs/backlog.md
+specs/registry.md
+specs/system/decisions/
+specs/system/gotchas/
+specs/repo-docs/*/registry.md
+specs/repo-docs/*/tasks/*/
+specs/repo-docs/*/architecture/decisions/
+specs/repo-docs/*/architecture/gotchas/
+specs/repo-docs/*/loop-telemetry/
+specs/repo-docs/*/design-documents/[0-9]*
+specs/repo-docs/*/design-documents/index.md

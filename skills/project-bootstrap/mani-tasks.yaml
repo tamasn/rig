@@ -1,0 +1,155 @@
+# Root keys and mani task bodies for a core-2.0 hub — what /rig:hub-bootstrap writes into
+# a new `mani.yaml` (mechanics/hub.md §Hub layout). Task bodies salvaged from the hubs
+# that ran them for a year; verify-gate's missing-installer path is the one deliberate
+# change.
+#
+# Copy everything below verbatim. Per-project settings (BUILD_CMD, TEST_CMD, LINT_CMD,
+# TASK_PREFIX, DOCS_STRUCTURE_VERSION, ISSUE_TRACKER) live in each project's `env`,
+# never at root (mechanics/config.md).
+
+# `repos/*` in the hub .gitignore is the only clone ignore. mani's default (true) makes
+# every `mani sync` rewrite a `# mani #` block listing each clone path — redundant, and a
+# dirty tree after every sync.
+sync_gitignore: false
+
+tasks:
+  build:
+    desc: Build a repo using its BUILD_CMD
+    cmd: ${BUILD_CMD:?no BUILD_CMD set for this project}
+  test:
+    desc: Test a repo using its TEST_CMD
+    cmd: ${TEST_CMD:?no TEST_CMD set for this project}
+  preflight:
+    desc: |
+      Pre-flight check before new work starts in this clone: fetch origin,
+      classify the local base against origin/<base> in both directions, then
+      fast-forward the base branch when it's safe to. The classification —
+      OK / AHEAD / DIVERGED — is evaluated right after the fetch, independent
+      of tree cleanliness and of which branch is checked out (a local
+      refs/heads/<base> must exist to compare against; on the base branch
+      that's always HEAD, on another branch it's whatever was fetched last
+      time — if neither exists yet the comparison is skipped for this run,
+      no OK/AHEAD/DIVERGED verdict). So DIRTY, ON-OTHER-BRANCH, and a
+      DIVERGED or AHEAD verdict can all print together in the same run.
+      Never fast-forwards (or otherwise mutates) a dirty tree, and never
+      force-switches off a non-base checkout (e.g. an in-flight
+      task/feature branch) — only the base ref itself is quietly refreshed
+      in that case, so a later `checkout -b ... <base>` still forks from
+      current state. A local base merely ahead of origin/<base> (e.g. an
+      unpushed local commit) prints AHEAD, not DIVERGED — it needs a push,
+      not a rebase, and never exits non-zero. Base branch is auto-detected
+      from `origin/HEAD` (no manifest field needed); run `git remote
+      set-head origin -a` once if that symref isn't set. `mani run` does
+      not propagate a task's exit code as its own — read the printed
+      OK/AHEAD/DIRTY/DIVERGED/SKIP/ON-OTHER-BRANCH line per project, don't
+      rely on `mani run`'s own exit status.
+    cmd: |
+      set -e
+      git fetch origin --prune
+      BASE="$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@')"
+      if [ -z "$BASE" ]; then
+        echo "SKIP: cannot determine base branch (run: git remote set-head origin -a)"; exit 0
+      fi
+      CURRENT="$(git rev-parse --abbrev-ref HEAD)"
+      if [ "$CURRENT" = "$BASE" ]; then
+        LOCAL_BASE_REF="HEAD"
+      elif git show-ref --verify --quiet "refs/heads/$BASE"; then
+        LOCAL_BASE_REF="refs/heads/$BASE"
+      else
+        LOCAL_BASE_REF=""
+      fi
+      STATE="ok"
+      AHEAD=0
+      if [ -n "$LOCAL_BASE_REF" ]; then
+        COUNTS="$(git rev-list --left-right --count "$LOCAL_BASE_REF...origin/$BASE")"
+        AHEAD="$(echo "$COUNTS" | cut -f1)"
+        BEHIND="$(echo "$COUNTS" | cut -f2)"
+        if [ "$AHEAD" -gt 0 ] && [ "$BEHIND" -gt 0 ]; then
+          STATE="diverged"
+        elif [ "$AHEAD" -gt 0 ]; then
+          STATE="ahead"
+        fi
+      fi
+      DIRTY=0
+      if [ -n "$(git status --porcelain)" ]; then
+        DIRTY=1
+        echo "DIRTY: $CURRENT — left untouched, resolve manually"
+      fi
+      if [ "$CURRENT" != "$BASE" ]; then
+        if git fetch origin "$BASE:$BASE" 2>/dev/null; then
+          echo "ON-OTHER-BRANCH: $CURRENT ($BASE ref refreshed for future branching)"
+        else
+          echo "ON-OTHER-BRANCH: $CURRENT ($BASE ref could not be refreshed — check manually)"
+        fi
+      fi
+      if [ "$STATE" = "diverged" ]; then
+        echo "DIVERGED: $BASE vs origin/$BASE — manual rebase needed"; exit 1
+      fi
+      if [ "$STATE" = "ahead" ]; then
+        echo "AHEAD: $BASE is ahead of origin/$BASE by $AHEAD commit(s) — push needed, not a rebase"
+        exit 0
+      fi
+      if [ "$CURRENT" = "$BASE" ]; then
+        if [ "$DIRTY" -eq 1 ]; then
+          :
+        elif git merge --ff-only "origin/$BASE" >/dev/null 2>&1; then
+          echo "OK: $BASE up to date"
+        else
+          echo "DIVERGED: $BASE vs origin/$BASE — manual rebase needed"; exit 1
+        fi
+      fi
+  claude-link:
+    desc: |
+      Drop a per-clone CLAUDE.local.md symlink to specs/repo-docs/<key>/CLAUDE.md
+      so Claude Code's upward traversal auto-loads the repo's own guide. Docs
+      always live in the hub at specs/repo-docs/<key>/ — a sibling subtree, not an
+      ancestor of the clone — so the repo's guide is otherwise never discovered;
+      only the org-tier above is (Claude Code's upward traversal finds the hub
+      AGENTS.md from inside any clone, so the org-tier needs no shim).
+      CLAUDE.local.md is Claude Code's documented uncommitted local-instructions
+      filename: it loads alongside any repo-committed CLAUDE.md (deeper/local
+      precedence) and rarely collides. Skipped only if the repo already ships a
+      tracked CLAUDE.local.md (never clobbered). Idempotent; gitignored per-clone
+      via .git/info/exclude. Assumes path: repos/<key> (2 levels below hub).
+    cmd: |
+      set -e
+      KEY="${MANI_PROJECT_NAME:-$(basename "$PWD")}"
+      [ -e "../../specs/repo-docs/$KEY/CLAUDE.md" ] || { echo "skip $KEY: no specs/repo-docs/$KEY/CLAUDE.md"; exit 0; }
+      if git ls-files --error-unmatch CLAUDE.local.md >/dev/null 2>&1; then
+        echo "skip $KEY: repo ships its own tracked CLAUDE.local.md"; exit 0
+      fi
+      ln -sfn "../../specs/repo-docs/$KEY/CLAUDE.md" CLAUDE.local.md
+      mkdir -p .git/info
+      grep -qxF 'CLAUDE.local.md' .git/info/exclude 2>/dev/null \
+        || echo 'CLAUDE.local.md' >> .git/info/exclude
+  verify-gate:
+    desc: |
+      Install the per-clone verification-gate PreToolUse(Bash) hook (Build +
+      Test blocking, Lint warn-only, before any git push / gh pr create /
+      gh pr merge / git merge) into this clone. The gate and its settings
+      live in the clone's git-excluded .claude/settings.local.json and
+      .claude/hooks/, never in the committed tree — that keeps a shared repo
+      unpolluted, but it also means the gate does NOT travel with a clone:
+      every machine driving this hub has to install it locally or it silently
+      has no gate at all. `mani run verify-gate --all` is that one command.
+      Passes the project's BUILD_CMD / TEST_CMD / LINT_CMD from its env block
+      plus the base branch (auto-detected from origin/HEAD, falling back to
+      the current branch) to the installer. Idempotent — a JSON merge that
+      preserves any existing settings.local.json and upgrades a hook entry it
+      already added in place, never adding a second. Invoked with `bash`, not `sh`:
+      the installer's own shebang is `sh`, but it must run under bash here.
+      A missing installer FAILS (exit 1) and never prints "skip": the old
+      skip-and-succeed fallback is exactly how a repo ends up believing it
+      has a gate it does not have (core/review.md §Verification gate). But
+      `mani run` does not propagate a task's exit code as its own — read the
+      printed FAIL/installed line per project; automation gating on this task
+      must grep the output, never test `mani run`'s exit status.
+    cmd: |
+      set -e
+      KEY="${MANI_PROJECT_NAME:-$(basename "$PWD")}"
+      INSTALLER="$HOME/.rig/skills/project-bootstrap/install-verify-gate.sh"
+      [ -f "$INSTALLER" ] || { echo "FAIL $KEY: no installer at $INSTALLER (~/.rig is missing or does not point at an installed rig) — this clone has NO verification gate" >&2; exit 1; }
+      BASE="$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@')"
+      [ -n "$BASE" ] || BASE="$(git rev-parse --abbrev-ref HEAD)"
+      bash "$INSTALLER" "${BUILD_CMD:-}" "${TEST_CMD:-}" "${LINT_CMD:-}" "$BASE"
+      echo "verify-gate installed in $KEY (base: $BASE)"

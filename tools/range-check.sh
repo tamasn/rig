@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# range-check.sh — validate a review range before any reviewer is spawned.
+# Usage: range-check.sh [-C <repo-dir>] [--claims [--at <path>:<line>]...] <range>
+# Exit 0: range valid, prints commit and changed-file counts.
+# Exit 1: EMPTY RANGE — refuse to review (a silent empty range disables review).
+# Exit 2: cannot run — distinct from a real empty result.
+# Exit 3: --at found a new claim at a cited line.
+#
+# --claims (core/review.md §Step 2, the fix-scoped pass): after validating, list as
+# `path:line: text` every line the range adds that is prose and carries a claim marker.
+#   Prose: any added line of a *.md, *.markdown, *.txt, *.rst or *.adoc file; in any other
+#     file, an added line whose first non-blank characters are #, //, /*, *, -- or ;.
+#   Claim marker: a match for one of the patterns in the awk program below, MARKERS included.
+# The listing is a heuristic for the reviewer: it neither proves a listed line wrong nor an
+# unlisted one right. Limit: a path git C-quotes is printed with its escapes, and --at reads it
+# in that form.
+#
+# --at <path>:<line> (core/review.md §Step 2, a fix to a finding against a claim; repeatable):
+# the line a finding cited, numbered in the range's base. A hunk touches it when its old side
+# covers the line, or, adding lines only, is placed right after it or one line later. In each
+# touching hunk, a marker or list form that occurs more often on the added prose side than on
+# the removed one is a new claim: the added lines carrying it are printed under a count line and
+# the exit is 3. A cited line no hunk touches is named on stderr. A cited path not in the
+# range's diff is named there too, and the exit is 2 unless a new claim makes it 3. It does not
+# see a claim reworded with the marker it already had, nor a two-item list with no comma.
+set -u
+MARKERS="every each all only both none never always neither whole entire complete completely"
+MARKERS="$MARKERS exhaustive solely nothing beyond because since therefore hence thus|due to|so that|no other|the one"
+DIR="."; CLAIMS=0; RANGE=""; ANCHORS=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -C) [ -n "${2:-}" ] || { echo "range-check: -C needs a directory" >&2; exit 2; }
+        DIR="$2"; shift 2 ;;
+    --claims) CLAIMS=1; shift ;;
+    --at) A="${2:-}"; L="${A##*:}"
+          case "$A" in *?:*) ;; *) L="" ;; esac
+          case "$L" in ""|0*|*[!0-9]*) echo "range-check: --at needs <path>:<line>: $A" >&2; exit 2 ;; esac
+          ANCHORS="$ANCHORS$A
+"; shift 2 ;;
+    -*) echo "range-check: unknown option: $1" >&2; exit 2 ;;
+    *) [ -z "$RANGE" ] || { echo "range-check: more than one range given" >&2; exit 2; }
+       RANGE="$1"; shift ;;
+  esac
+done
+[ -n "$RANGE" ] || { echo "range-check: no range given" >&2; exit 2; }
+[ -z "$ANCHORS" ] || [ "$CLAIMS" -eq 1 ] || { echo "range-check: --at needs --claims" >&2; exit 2; }
+git -C "$DIR" rev-parse --git-dir >/dev/null 2>&1 || { echo "range-check: not a git repo: $DIR" >&2; exit 2; }
+if ! COMMITS=$(git -C "$DIR" rev-list --count $RANGE 2>/dev/null); then
+  echo "range-check: range does not resolve: $RANGE" >&2; exit 2
+fi
+if ! NAMES=$(git -C "$DIR" diff --name-only $RANGE 2>/dev/null); then
+  echo "range-check: git diff failed on $RANGE" >&2; exit 2
+fi
+FILES=$(printf '%s\n' "$NAMES" | grep -c . || true)
+if [ "$COMMITS" -eq 0 ] && [ "$FILES" -eq 0 ]; then
+  case "$RANGE" in
+    *...*) echo "range-check: EMPTY RANGE: $RANGE — three-dot against the base is empty once direct-policy work is on it; use two-dot from StartSha" >&2 ;;
+    *)     echo "range-check: EMPTY RANGE: $RANGE — nothing to review; verify StartSha and the landing tree" >&2 ;;
+  esac
+  exit 1
+fi
+echo "range-check: OK — $COMMITS commits, $FILES files changed in $RANGE"
+[ "$CLAIMS" -eq 1 ] || exit 0
+
+if ! PATCH=$(git -c core.quotePath=false -C "$DIR" diff -U0 -M --no-color --no-ext-diff \
+    --no-textconv --no-relative --inter-hunk-context=0 --src-prefix=a/ --dst-prefix=b/ \
+    $RANGE 2>/dev/null); then
+  echo "range-check: git diff failed on $RANGE" >&2; exit 2
+fi
+printf '%s\n' "$PATCH" | ANCHORS="$ANCHORS" awk -v markers="$MARKERS" '
+BEGIN {
+  # Single words are space-separated; phrases follow the first "|", separated by "|".
+  split(markers, parts, "|")
+  nw = split(parts[1], words, " ")
+  for (i = 1; i <= nw; i++) m[++nm] = " " words[i] " "
+  for (i = 2; i in parts; i++) m[++nm] = " " parts[i] " "
+  # --at anchors, one <path>:<line> per line.
+  k = split(ENVIRON["ANCHORS"], al, "\n")
+  for (i = 1; i <= k; i++) if (match(al[i], /:[0-9]+$/)) {
+    ap[++na] = substr(al[i], 1, RSTART - 1); aln[na] = substr(al[i], RSTART + 1) + 0 }
+}
+function isprose(t,   lead) {
+  if (prose) return 1
+  lead = t; sub(/^[ \t]+/, "", lead); return lead ~ /^(#|\/\/|\/\*|\*|--|;)/
+}
+# f[1..nm] count marker occurrences in t, f[nm+1] and f[nm+2] its list forms.
+function feats(t, f,   low, i, k, s) {
+  low = " " tolower(t) " "; gsub(/[^a-z0-9]+/, " ", low)
+  for (i = 1; i <= nm; i++) { s = low; while ((k = index(s, m[i])) > 0) { f[i]++; s = substr(s, k + 1) } }
+  if (t ~ /\([^)]*,[^)]*\)/) f[nm + 1]++
+  if (t ~ /[[:alnum:]`'"'"'")], [^,;:.]+,? (and|or) /) f[nm + 2]++
+}
+function endhunk(   i, j, touch, rise, lf) {
+  if (!inh || !na) { inh = 0; return }
+  inh = 0; touch = 0
+  for (i = 1; i <= na; i++)
+    if ((ap[i] == path || ap[i] == opath) &&
+        ((oc > 0 && aln[i] >= os && aln[i] < os + oc) || (oc == 0 && os >= aln[i] && os <= aln[i] + 1))) {
+      touch = 1; touched[i] = 1 }
+  if (!touch) return
+  for (j = 1; j <= nm + 2; j++) if (nf[j] > of[j]) rise[j] = 1
+  for (i = 1; i <= hn; i++) {
+    split("", lf); feats(ht[i], lf)
+    for (j = 1; j <= nm + 2; j++) if ((j in rise) && lf[j] > 0) { nout[++nc] = path ":" hl[i] ": " ht[i]; break }
+  }
+}
+# File headers are read only between a "diff --git" line and its first hunk, so an added
+# line whose own text starts with "++ " is never taken for one.
+# A pure rename, a mode change or an empty file has no ---/+++ lines: its paths come from the
+# "rename" lines, or from a "diff --git" line whose two paths are the same.
+/^diff --git / {
+  endhunk(); hdr = 1; path = ""; opath = ""
+  s = substr($0, 12); k = length(s)
+  if (k % 2) {
+    l = substr(s, 1, (k - 1) / 2); r = substr(s, (k + 1) / 2 + 1)
+    if (l ~ /^"a\// && r ~ /^"b\//) { sub(/^"a\//, "", l); sub(/"$/, "", l); sub(/^"b\//, "", r); sub(/"$/, "", r) }
+    else if (l ~ /^a\// && r ~ /^b\//) { sub(/^a\//, "", l); sub(/^b\//, "", r) }
+    else l = ""
+    if (l != "" && l == r) seen[l] = 1
+  }
+  next
+}
+hdr && /^rename (from|to) / {
+  sub(/^rename (from|to) /, ""); if (/^"/) { sub(/^"/, ""); sub(/"$/, "") }; seen[$0] = 1; next
+}
+hdr && /^--- / {
+  opath = substr($0, 5); sub(/\t$/, "", opath)
+  if (opath == "/dev/null") opath = ""
+  else if (opath ~ /^"/) { sub(/^"a\//, "", opath); sub(/"$/, "", opath) }
+  else sub(/^a\//, "", opath)
+  if (opath != "") seen[opath] = 1
+  next
+}
+hdr && /^\+\+\+ / {
+  path = substr($0, 5); sub(/\t$/, "", path)
+  if (path == "/dev/null") path = ""
+  else if (path ~ /^"/) { sub(/^"b\//, "", path); sub(/"$/, "", path) }
+  else sub(/^b\//, "", path)
+  if (path != "") seen[path] = 1
+  prose = (tolower(path == "" ? opath : path) ~ /\.(md|markdown|txt|rst|adoc)$/)
+  next
+}
+/^@@ / {
+  endhunk(); hdr = 0; inh = 1; hn = 0; split("", of); split("", nf); split("", ht); split("", hl)
+  if (match($0, /-[0-9]+(,[0-9]+)?/)) {
+    if (split(substr($0, RSTART + 1, RLENGTH - 1), op, ",") == 2) { os = op[1] + 0; oc = op[2] + 0 }
+    else { os = op[1] + 0; oc = 1 } }
+  if (match($0, /\+[0-9]+/)) ln = substr($0, RSTART + 1, RLENGTH - 1) + 0
+  next
+}
+hdr { next }
+/^-/ { text = substr($0, 2); if (isprose(text)) feats(text, of); next }
+/^\+/ {
+  text = substr($0, 2); n = ln++
+  if (path == "" || !isprose(text)) next
+  if (na) { ht[++hn] = text; hl[hn] = n; feats(text, nf) }
+  low = " " tolower(text) " "; gsub(/[^a-z0-9]+/, " ", low)
+  hit = (text ~ /\([^)]*,[^)]*\)/) || (text ~ /[[:alnum:]`'"'"'")], [^,;:.]+,? (and|or) /)
+  for (i = 1; !hit && i <= nm; i++) if (index(low, m[i])) hit = 1
+  if (hit) out[++c] = path ":" n ": " text
+}
+END {
+  endhunk()
+  printf "range-check: claims — %d added prose line(s) carry a claim marker\n", c
+  for (i = 1; i <= c; i++) print out[i]
+  if (!na) exit 0
+  for (i = 1; i <= na; i++)
+    if (!(ap[i] in seen)) { printf("range-check: cited path not in the diff of the range: %s\n", ap[i]) > "/dev/stderr"; bad = 1 }
+    else if (!(i in touched)) printf("range-check: cited line not touched by the range: %s:%d\n", ap[i], aln[i]) > "/dev/stderr"
+  printf "range-check: new claims at cited lines — %d\n", nc
+  for (i = 1; i <= nc; i++) print nout[i]
+  exit (nc > 0 ? 3 : bad ? 2 : 0)
+}'

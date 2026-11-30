@@ -1,0 +1,7 @@
+{
+  "name": "rig",
+  "version": "0.1.0",
+  "description": "A task-loop workflow for Claude Code: gather, change, review, propagate, close, with mechanical guards and a multi-repo hub.",
+  "author": { "name": "tamasn" },
+  "license": "MIT"
+}

@@ -1,0 +1,4 @@
+# Single home for the current structure schema versions (core-design §14.1).
+# Verbs read this file and write the values; nothing else states a number.
+HUB_STRUCTURE_VERSION=13.0
+DOCS_STRUCTURE_VERSION=13.0

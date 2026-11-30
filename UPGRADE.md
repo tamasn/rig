@@ -1,6 +1,7 @@
 # Upgrading rig
 
-rig follows semantic versioning.
+rig follows semantic versioning. Every release has its own version, and `CHANGELOG.md` says what
+changed in each.
 
 ## Updating the plugin
 
