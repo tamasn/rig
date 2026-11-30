@@ -67,7 +67,8 @@ confirming it is recorded — the close-check gates this.
 
 Deferred items live in their task's `## Deferred` from the moment of discovery — task dirs
 are permanent, so nothing is orphaned by close. `<hub>/specs/backlog.md` is a **derived**
-index of open deferred items, rebuilt by `tools/backlog.sh`; never hand-edited. It drains at
+index of open deferred items, rebuilt by `tools/backlog.sh` from the hub's committed tree;
+never hand-edited. It drains at
 intake time: promotion greps it for items matching the new work's scope and offers them.
 Every discovered gap gets its owner at discovery time: a Deferred entry, a flagged
 out-of-scope report, or a fix — never a silent mental note.

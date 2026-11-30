@@ -30,7 +30,10 @@ case "$MODE" in
   # review.md 1078 -> 1088 (2026-11-28): §Step 2's deletion rule now triggers on any structural
   # finding whose recommended fix range-check.sh --claims would flag, and the flagged fix is offered
   # only as the alternative; the file was at 1078.
-  check "$U/core/loop.md" 1800;  check "$U/core/review.md" 1088
+  # review.md 1088 -> 1159 (2026-11-29): §Step 1 gained the base-pass-check.sh run on every range
+  # and §Step 2 its flagged case as a mechanical finding; the file was at its cap. The user chose
+  # the raise over a trim.
+  check "$U/core/loop.md" 1800;  check "$U/core/review.md" 1159
   check "$U/core/git.md" 1200;   check "$U/core/delegation.md" 600
   check "$U/core/knowledge.md" 700
   check "$U/mechanics/ids.md" 700;      check "$U/mechanics/features.md" 900
@@ -52,7 +55,9 @@ case "$MODE" in
   # operative content with nowhere else to live — config.md is the authority for hook homes.
   # Trimmed in place rather than paid for elsewhere: the §How to read evidence about absent
   # blocks was the trim candidate and was kept, being the rationale for the rule beside it.
-  check "$U/mechanics/registry.md" 440; check "$U/mechanics/config.md" 490
+  # config.md 490 -> 506 (2026-11-29): §The settings gained the Test paths row; the file was at
+  # 488. The user chose the raise over a trim.
+  check "$U/mechanics/registry.md" 440; check "$U/mechanics/config.md" 506
   # the former always-loaded file 600 -> 650 (2026-10-06): §Collaboration gained the boundary that style
   # rules govern form, never whether required content is shown, and the recap definition. It
   # is operative and has to live in the always-loaded tier, where every style rule is met.

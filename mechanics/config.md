@@ -13,6 +13,7 @@ Workflow settings, their homes, and how to read them. The hub-hosted `AGENTS.md`
 | Default branch | auto-detect | `## AI Workflow Settings` (projected to mani `branch:`) |
 | Issue tracker | auto-detect → `github`/`jira`/`none` | `## AI Workflow Settings` (projected to `env`) |
 | Build / Test / Lint command | empty = auto-detect/skip | `## AI Workflow Settings` (projected to `env`, then each clone's `settings.local.json`) |
+| Test paths | empty = `tools/base-pass-check.sh` reports unconfigured | `## AI Workflow Settings` (projected to `env`) |
 | Task prefix | derived 2–6 letter tag, stable once chosen | `mani.yaml` `env.TASK_PREFIX`; hub tier: `## Hub Settings` |
 | Docs structure version | current value: `tools/structure-versions` | `mani.yaml` `env.DOCS_STRUCTURE_VERSION` |
 

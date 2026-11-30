@@ -2,6 +2,27 @@
 
 What changed in each release of rig, newest first.
 
+## 0.2.0 — 2026-11-30
+
+A new check in the review step. Update the plugin. To turn the check on in a repo, set its
+Test paths setting.
+
+- New tool `tools/base-pass-check.sh` lists each new or changed test case that already passes
+  on the code before the change. Such a case could pass without the change, so it may not be
+  able to fail. The tool runs the repo's test command twice in temporary worktrees: once at the
+  review range's head, and once at the range's base with the head's test files. It reads
+  verdicts from `PASS <name>` / `FAIL <name>` lines in the suite's output. A
+  `# pins-existing: <why>` comment on or directly above a case exempts a case that deliberately
+  pins existing behavior. The review step now runs it in the background on every range. Its
+  output stays out of the reviewer's brief, a flagged case is triaged as a mechanical finding,
+  and the reviewer judges each `pins-existing` reason the diff adds. It never blocks a push.
+- New setting, Test paths (`TEST_PATHS`, under `## AI Workflow Settings`, projected to `env`).
+  It holds the repo's test files as git pathspecs separated by whitespace. While it or the
+  test command is empty, the tool reports the repo as unconfigured and checks nothing.
+- `tools/backlog.sh` now indexes the committed tree instead of the working tree. A rebuild in
+  a checkout shared between sessions no longer picks up another session's uncommitted edits. A
+  hub with no commits still falls back to the working tree, with a note on stdout.
+
 ## 0.1.2 — 2026-11-30
 
 Fixes. Update the plugin; nothing else to do.
