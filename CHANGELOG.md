@@ -2,6 +2,20 @@
 
 What changed in each release of rig, newest first.
 
+## 0.1.2 — 2026-11-30
+
+Fixes. Update the plugin; nothing else to do.
+
+- The clone push gate's settled `cd` chain now admits quoted arguments. A leading
+  `cd` followed by, for example, `git commit -m "a quoted message"` and a push was
+  treated as unsettled because of the quotes, so the gate still tested the shell's
+  stale current directory, and a failing suite there could deny a push to the
+  directory the `cd` named. Quoted strings in the commands after the `cd`s are now
+  read as data: they cannot change the shell's directory, and a push inside one is
+  still judged on its own. A word that quoting disguises as `cd` still unsettles
+  the chain, and `eval` now unsettles it too, since a quoted argument could hand
+  it a directory change.
+
 ## 0.1.1 — 2026-11-30
 
 Fixes. Update the plugin; nothing else to do.

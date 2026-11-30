@@ -16,10 +16,14 @@ does a mere mention. `git push --help` and `-h` are not pushes. Its candidate di
 leak-gate.py's — the cd chains and the payload cwd, each moved by -C, --git-dir and GIT_DIR —
 imported rather than copied. A settled chain drops the cwd. It is settled when the text before the
 push is one or more `cd <target>` commands, each optionally followed by `|| exit [n]` and joined by
-;, a newline or &&, and then only commands joined by ;, a newline, && or ||. Every word in it holds
-only letters, digits and _@%+=:,./~-, and words are split by spaces and tabs. A target does not
-start with -, + or =, a target starting with ~ names a home directory, and no word after the cds
-is cd, chdir, pushd, popd, source or `.`. Each cd lands in a directory that exists and is
+;, a newline or &&, and then only commands joined by ;, a newline, && or ||. Every word in them is
+one or more runs of letters, digits and _@%+=:,./~- and of single- or double-quoted strings, which
+are data: quoted text cannot move the shell's directory (a substitution inside it runs in a
+subshell), and a push inside it is matched and judged on its own, where the quote still open
+before it unsettles the chain. A target does not start with -, + or =, a target starting with ~
+names a home directory, and no word after the cds — its quote characters stripped — is cd, chdir,
+pushd, popd, source, `.` or eval, which quoting could otherwise hand a cd as one argument. Each cd
+lands in a directory that exists and is
 searchable, both as written and normalized. Where the last lands, when it is not the cwd, is then
 the only candidate, so a cwd left in another checkout is not gated. Anything else keeps the cwd
 beside the readings: a quote, a backslash, an expansion, a redirect, a pipe, a brace or a command
@@ -54,8 +58,8 @@ Threat model, as for the leak gate: a cooperative agent pushing the way it alway
 evading the gate.
 Over-detection, accepted (the gate errs toward running a suite): a mention of a push into a clone
 runs that clone's suite, and so does a cwd left inside a clone when an unsettled chain cds
-elsewhere, a command before the first cd, a quoted argument or a `.` argument (`git add .`)
-among them; it denies only when that suite is red, and the reason names the clone.
+elsewhere, a command before the first cd or a `.` argument (`git add .`) among them; it denies
+only when that suite is red, and the reason names the clone.
 Limits: it inherits leak-gate.py's target resolution and its limits (no alias, variable or quoted
 subcommand is followed). A line continuation inside the invocation, `git "push"` and a push made
 by a script, a mani task or another program are not seen. It runs the commands against the
@@ -82,14 +86,17 @@ _spec.loader.exec_module(lg)
 
 PUSH = re.compile(lg.GIT_PFX + r"push(?![\w.=-])")
 HELP = re.compile(r"\s+(?:--help|-h)(?![\w.=-])")
-# the settled grammar (header, Detection): cd commands first, then commands of plain words
+# the settled grammar (header, Detection): cd commands first, then commands of plain-or-quoted words
 PLAIN = r"[A-Za-z0-9_@%+=:,./~-]+"
+QUOTE = r"'[^']*'|\"(?:[^\"\\]|\\[\s\S])*\""
+# one char or one whole quoted string per repetition: no nested quantifier to backtrack over
+WORD = r"(?:[A-Za-z0-9_@%+=:,./~-]|" + QUOTE + r")+"
 CD_SEG = r"cd[ \t]+((?![-+=])" + PLAIN + r")(?:[ \t]*\|\|[ \t]*exit(?:[ \t]+[0-9]+)?)?[ \t]*(?:;|\n|&&)[ \t\n]*"
 CDS = re.compile(r"[ \t\n]*(?:" + CD_SEG + r")+")
 CD_ONE = re.compile(CD_SEG)
-COMMANDS = re.compile(r"(?:" + PLAIN + r"(?:[ \t]+" + PLAIN + r")*[ \t]*(?:;|\n|&&|\|\|)[ \t\n]*)*")
-COMMAND = re.compile(r"(?:;|\n|&&|\|\|)")
-MOVES = {"cd", "chdir", "pushd", "popd", "source", "."}
+COMMANDS = re.compile(r"(?:" + WORD + r"(?:[ \t]+" + WORD + r")*[ \t]*(?:;|\n|&&|\|\|)[ \t\n]*)*")
+WORDS = re.compile(WORD)
+MOVES = {"cd", "chdir", "pushd", "popd", "source", ".", "eval"}
 TAIL = 60
 
 
@@ -214,9 +221,8 @@ def settled_dir(cmd, start, cwd):
     head = CDS.match(cmd, 0, start)
     if not head or not COMMANDS.fullmatch(cmd, head.end(), start):
         return None
-    for c in COMMAND.split(cmd[head.end():start]):
-        words = c.split()
-        if MOVES.intersection(words):
+    for w in WORDS.finditer(cmd, head.end(), start):
+        if re.sub("['\"]", "", w.group(0)) in MOVES:
             return None
     d = cwd
     for c in CD_ONE.finditer(cmd, head.start(), head.end()):

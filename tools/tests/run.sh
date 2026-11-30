@@ -4022,6 +4022,16 @@ tf "clone-push-gate: a shell keyword after the last cd leaves the cwd ungated" c
 cpg "cd $CPH && cd repos/c@w && git push" "$C" "$CPH" 0 1
 t  "clone-push-gate: two cds joined by && are gated at the last"       cpdeny "Test failed in $C@w"
 tf "clone-push-gate: two cds joined by && leave the cwd ungated"       cpran "test $C sh ../../test.sh"
+cpg "cd $C@w && git commit -q -m \"a quoted; message && here\" && git push" "$C" "$CPH" 0 1
+t  "clone-push-gate: a quoted argument after the cd is gated at the target" cpdeny "Test failed in $C@w"
+tf "clone-push-gate: a quoted argument after the cd leaves the cwd ungated" cpran "test $C sh ../../test.sh"
+cpg "cd $CPH && git add -A && git commit -q -m \"msg with spaces\" && git push -q" "$C" "$CPH" 0 1
+t  "clone-push-gate: a settled cd out of a clone with a quoted argument is not gated there" cpsilent
+cpg "$(printf 'cd %s && git commit -m "a\nmultiline message" && git push' "$C@w")" "$C" "$CPH" 0 1
+t  "clone-push-gate: a quoted newline after the cd is gated at the target" cpdeny "Test failed in $C@w"
+tf "clone-push-gate: a quoted newline after the cd leaves the cwd ungated" cpran "test $C sh ../../test.sh"
+cpg "cd $C@w && git commit --format=\"%h\" -m 'x'\"y\" && git push" "$C" "$CPH" 0 1
+t  "clone-push-gate: mixed quoted-plain words after the cd are gated at the target" cpdeny "Test failed in $C@w"
 mkdir -p "$W/cpsym/inner" "$W/cpsym/sub" "$W/cpnox" "$C@w/-" "$C@w/+1" "$C@w/=x" "$C@w/~-"; chmod 600 "$W/cpnox"; ln -s "$W/cpsym/inner" "$CPH/lnk"
 # A chain that is not settled keeps the cwd beside the cd target (accepted over-detection).
 for cpm in "(cd $C@w && git status); git push" "cd $C@w & git push" "cd $C@w | cat; git push" \
@@ -4041,7 +4051,8 @@ for cpm in "(cd $C@w && git status); git push" "cd $C@w & git push" "cd $C@w | c
     "cd $CPH/lnk/../sub; git push" "cd $C@w; c'd' $C; git push" "cd $C@w; c\\d $C; git push" \
     "cd $C@w; chdir $C; git push" "cd $C@w; pushd $C; git push" "cd $C@w; source ./x.sh; git push" \
     "cd $C@w; X=1 . ./x.sh; git push" "cd $C@w; cd +1; git push" "cd $C@w; cd =x; git push" \
-    "cd $C@w; cd ~-; git push"; do
+    "cd $C@w; cd ~-; git push" "cd $C@w; eval 'true'; git push" "cd $C@w; 'cd' $C; git push" \
+    "cd $C@w; git commit -m \"unclosed quote; git push" "cd $C@w; \"cd\" $C; git push"; do
   cpg "$cpm" "$C" "$CPH" 0 1
   t  "clone-push-gate: an unsettled chain keeps the cwd: $(printf '%s' "$cpm" | head -n1)" cpdeny "Test failed in $C (\`"
 done
