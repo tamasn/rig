@@ -2,6 +2,23 @@
 
 What changed in each release of rig, newest first.
 
+## 0.3.1 — 2026-11-30
+
+Two fixes. Update the plugin; nothing to re-run.
+
+- The Leak-gate hub word setting (`LEAK_GATE_HUB_WORD: allow`) now also applies in a task
+  checkout that is a full clone named `<path>@<slug>` beside the repo's `mani.yaml` path.
+  Before, the allow reached the repo's clone and its linked worktrees. A full clone has its
+  own git directory, though, so the gate could not tie it back to the repo and warned on the
+  word "hub" there. The gate now recognizes such a clone beside the path's real location, and
+  beside the link itself when the `mani.yaml` path is a symlink. A full clone anywhere else
+  still gets the warning.
+- A task in a linked worktree of a repo clone now lands the way a full-clone task already did:
+  rebase onto `origin/<base>`, then push `HEAD:<base>`. Before, the landing route
+  fast-forwarded the clone's main worktree base and pushed from there. That could publish
+  another session's commit sitting on that base ahead of origin. The hub's own landing keeps
+  the fast-forward route.
+
 ## 0.3.0 — 2026-11-30
 
 Fixes and one new setting. Update the plugin, then re-run `install-registry-guard.sh` in each

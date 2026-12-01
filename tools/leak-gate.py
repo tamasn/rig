@@ -123,9 +123,10 @@ dir, a sink entry), so the generic layout the corpus documents passes; the hub n
 the running user's home (the gate runs on each person's machine, so each blocks their own;
 /home/node and the like pass).
 Warn (additionalContext, never "allow"; stderr in git mode): the word "hub" outside the hub's
-repo keys — except toward a repo whose mani.yaml project env sets LEAK_GATE_HUB_WORD: allow. That
-is set where "hub" is the repo's own documented vocabulary, so its readers have the referent and
-the warning fires on correct text, which gets it ignored; every block above still applies there.
+repo keys — except toward a repo whose mani.yaml project env sets LEAK_GATE_HUB_WORD: allow, in its
+clone, a linked worktree of it, or a checkout at its mani.yaml path followed by @<slug>. That is set
+where "hub" is the repo's own documented vocabulary, so its readers have the referent and the
+warning fires on correct text, which gets it ignored; every block above still applies there.
 \\n, \\r and \\t escapes in any surface are read as spaces.
 Out of reach: a pointer to hub-side state by slug or naming nothing, unless it uses the word
 "hub"; core/review.md §Scope by artifact checks for those.
@@ -358,11 +359,19 @@ class Hub:
         return False
 
     def word_ok(self, dirs):
-        """True when one of dirs lies in a repo whose mani.yaml env sets LEAK_GATE_HUB_WORD: allow."""
+        """True when one of dirs lies in a repo whose mani.yaml env sets LEAK_GATE_HUB_WORD: allow:
+        at its mani.yaml path, or in a checkout at <path>@<slug> (a full clone has its own git dir,
+        so clone_dirs cannot lead to its mani.yaml path)."""
         real = [os.path.realpath(d) for d in dirs if d]
         for key in self.word_allow:
-            root = os.path.realpath(self.paths.get(key, os.path.join(self.root, "repos", key)))
-            if any(c == root or c.startswith(root + os.sep) for c in real):
+            path = self.paths.get(key, os.path.join(self.root, "repos", key))
+            bare = path.rstrip(os.sep)
+            beside = os.path.join(os.path.realpath(os.path.dirname(bare)), os.path.basename(bare))
+            sep = re.escape(os.sep)
+            slug = "@[^" + sep + "]+"
+            at = re.compile("(?:" + re.escape(os.path.realpath(path)) + "(?:" + slug + ")?|"
+                            + re.escape(beside) + slug + ")(?:" + sep + "|$)")
+            if any(at.match(c) for c in real):
                 return True
         return False
 

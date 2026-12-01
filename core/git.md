@@ -81,16 +81,20 @@ commit; its header states exactly when, and its limits.
    §Worktrees):
    `git -C <tree> worktree add --detach <location> origin/<base>`
 2. **Review** — the range is run in the task worktree.
-3. **Land**, once Review exits, with the main worktree on `<base>` — integrate the base
-   there (§Integrating before push), then `git rebase <base>` in the task worktree; if
-   that moved anything, the same re-verification and sha re-resolution apply. Then
-   fast-forward, push at once, and remove the worktree:
+3. **Land**, once Review exits. A clone lands from the task worktree, linked or full, at
+   its absolute `<location>`: `git -C <location> fetch origin`, then
+   `git -C <location> rebase origin/<base>` — if that moved anything, re-verification and sha
+   re-resolution apply (§Integrating before push) — then
+   `git -C <location> push origin HEAD:<base>` at once, and remove it
+   (`git -C <tree> worktree remove <location>`; a full clone is deleted). The clone's main
+   worktree never moves its `<base>` to land: a commit ahead there is another session's,
+   which pushing would publish. The hub lands through its main worktree on `<base>`:
+   integrate the base there (§Integrating before push), `git rebase <base>` in the task
+   worktree (the same re-verification and sha re-resolution if that moved anything),
+   fast-forward, push at once, remove the worktree:
    `git -C <tree> merge --ff-only <tip>`, `git -C <tree> push origin <base>`,
-   `git -C <tree> worktree remove <location>`. A full clone lands from itself instead, at its
-   absolute `<location>`: `git -C <location> fetch origin`, then
-   `git -C <location> rebase origin/<base>` — if that moved anything, the same re-verification
-   and sha re-resolution apply — then `git -C <location> push origin HEAD:<base>` at once, and
-   delete it; the main worktree's `<base>` catches up at its next integration.
+   `git -C <tree> worktree remove <location>`. A commit already ahead there is bookkeeping or
+   a reviewed tip, and rides along.
 
 A fast-forward is not a commit, so the guard does not see it. Any commit of other than
 bookkeeping paths takes this route, task or not: a verb that runs no review names the worktree

@@ -4306,6 +4306,16 @@ projects:
     url: git@github.com:o/corpus.git
     env:
       LEAK_GATE_HUB_WORD: allow   # "hub" is this repo's own documented vocabulary
+  slcorpus:
+    path: repos/slcorpus
+    url: git@github.com:o/slcorpus.git
+    env:
+      LEAK_GATE_HUB_WORD: allow
+  dotcorpus:
+    path: repos/lnk/../slreal
+    url: git@github.com:o/dotcorpus.git
+    env:
+      LEAK_GATE_HUB_WORD: allow
 # a column-0 comment between projects
   late:
     path: repos/late
@@ -4325,6 +4335,24 @@ git -C "$LCW" remote add origin "$W/corpus.git"
 git -C "$LCW" -c user.email=t@t -c user.name=t commit -q --allow-empty -m base
 git -C "$LCW" push -q origin main 2>/dev/null
 git -C "$LCW" worktree add -q --detach "$LH/repos/corpus@wt" >/dev/null 2>&1
+# Full clones at the default location of the clone-worktree-guard recipe (mechanics/hub.md §Worktrees),
+# origin re-pointed at the source's remote as the recipe does; corpusx@full has a key prefix only.
+for fc in "$LCW:corpus@full" "$LCW:corpusx@full" "$LC:svc@full"; do
+  git clone -q "${fc%%:*}" "$LH/repos/${fc#*:}" 2>/dev/null
+  git -C "$LH/repos/${fc#*:}" remote set-url origin "$(git -C "${fc%%:*}" remote get-url origin)"
+done
+# slcorpus's mani.yaml path is a symlink out of repos/; this full clone sits at that logical path
+# followed by @<slug>.
+git clone -q "$LCW" "$W/slcorpus-real" 2>/dev/null; ln -s "$W/slcorpus-real" "$LH/repos/slcorpus"
+git clone -q "$W/slcorpus-real" "$LH/repos/slcorpus@full" 2>/dev/null
+# dotcorpus's mani.yaml path has a .. after a symlink: realpath reaches repos/deep/slreal, a lexical
+# normpath reaches repos/slreal, which does not exist.
+mkdir -p "$LH/repos/deep/x"; ln -s "$LH/repos/deep/x" "$LH/repos/lnk"
+git clone -q "$LCW" "$LH/repos/deep/slreal" 2>/dev/null
+# Where the clone-worktree-guard recipe puts a full clone of it: beside the physical path.
+git clone -q "$LCW" "$LH/repos/deep/slreal@full" 2>/dev/null
+# A lexical reading of the .. names repos/slreal, which is no checkout of it.
+git clone -q "$LCW" "$LH/repos/slreal@full" 2>/dev/null
 git init -q "$W/plain"; git init -q "$LH/repos-extra"
 git init -q "$W/elsewhere"; ln -s "$W/elsewhere" "$LH/repos/linked"
 lgreset() { git -C "$LC" checkout -q -f main; git -C "$LC" reset -q --hard origin/main; git -C "$LC" clean -qfd; }
@@ -4440,6 +4468,29 @@ lgm block "a block carries the warning too"          "SVC-$X from the hub" "\`hu
 # "hub" is the repo's own documented vocabulary; every block class still fires there.
 LGD="$LCW" lgm pass "LEAK_GATE_HUB_WORD allow: the word hub does not warn" "queued in the hub"
 LGD="$LH/repos/corpus@wt" lgm pass "the allow covers the repo's linked worktree" "queued in the hub"
+# pins-existing: shows the gate runs here, so the pass case beside it cannot pass ungated.
+LGD="$LH/repos/corpus@full" lgm block "the allowed repo's full clone is gated" "SVC-$X in it" "\`SVC-$X\` (hub ID)"
+LGD="$LH/repos/corpus@full" lgm pass "the allow covers the repo's full-clone fallback" "queued in the hub"
+# pins-existing: a control; the allow must not reach a repo without it.
+LGD="$LH/repos/svc@full" lgm warn "a full clone of a repo without the allow still warns" "queued in the hub" "\`hub\` (the word hub)"
+# pins-existing: a control; the @<slug> match must not take a key that is only a prefix.
+LGD="$LH/repos/corpusx@full" lgm warn "a clone at the key as a prefix only still warns" "queued in the hub" "\`hub\` (the word hub)"
+# pins-existing: shows the gate runs here, so the pass case beside it cannot pass ungated.
+LGD="$LH/repos/slcorpus@full" lgm block "a full clone at a symlinked repo path's logical sibling is gated" "SVC-$X in it" "\`SVC-$X\` (hub ID)"
+LGD="$LH/repos/slcorpus@full" lgm pass "the allow covers a full clone beside a symlinked repo path" "queued in the hub"
+# pins-existing: shows the gate runs in a symlinked clone, so the pass case below cannot pass ungated.
+lgx block "a symlinked allowed clone, from its top level" "commit message: \`SVC-$X\`" lgcd "$LH/repos/slcorpus" --allow-empty -m "SVC-$X"
+# pins-existing: fails if word_ok's location test drops the real-path match of the mani.yaml path.
+lgx pass  "the allow covers a symlinked repo path, from its top level" "" lgcd "$LH/repos/slcorpus" --allow-empty -m "queued in the hub"
+# pins-existing: shows the gate runs here, so the pass case beside it cannot pass ungated.
+LGD="$LH/repos/deep/slreal" lgm block "an allowed clone whose mani.yaml path has a .. after a symlink" "SVC-$X in it" "\`SVC-$X\` (hub ID)"
+# pins-existing: guards the plain-path match against resolving a .. before the symlink.
+LGD="$LH/repos/deep/slreal" lgm pass "the allow resolves a mani.yaml path's symlink before its .." "queued in the hub"
+# pins-existing: shows the gate runs here, so the pass case beside it cannot pass ungated.
+LGD="$LH/repos/deep/slreal@full" lgm block "a full clone beside a repo's physical path is gated" "SVC-$X in it" "\`SVC-$X\` (hub ID)"
+LGD="$LH/repos/deep/slreal@full" lgm pass "the allow covers a full clone beside the repo's physical path" "queued in the hub"
+# pins-existing: guards the @<slug> sibling against a lexical reading of a .. after a symlink.
+LGD="$LH/repos/slreal@full" lgm warn "a clone beside a lexical reading of the .. still warns" "queued in the hub" "\`hub\` (the word hub)"
 LGD="$LCW" lgm block "the allow lifts no block"      "SVC-$X in the hub" "\`SVC-$X\` (hub ID)"
 [ -z "$GPX" ] || t "leak-gate: the allowed repo's block carries no word-hub warning" \
   test "${lg_e#*"(the word hub)"}" = "$lg_e"
