@@ -33,7 +33,12 @@ case "$MODE" in
   # review.md 1088 -> 1159 (2026-11-29): §Step 1 gained the base-pass-check.sh run on every range
   # and §Step 2 its flagged case as a mechanical finding; the file was at its cap. The user chose
   # the raise over a trim.
-  check "$U/core/loop.md" 1800;  check "$U/core/review.md" 1159
+  # review.md 1159 -> 1207 (2026-12-02): §Step 2's deletion rule now runs range-check.sh
+  # --claims --draft before the recommendation is written, and a deletion recommendation answers
+  # the check's removed-lines report; the file was at its cap. The user chose the raise over a trim.
+  # review.md 1207 -> 1210 (2026-12-03): review of that change added that the deletion or
+  # replacement a check turns the recommendation into is drafted in turn.
+  check "$U/core/loop.md" 1800;  check "$U/core/review.md" 1210
   check "$U/core/git.md" 1200;   check "$U/core/delegation.md" 600
   check "$U/core/knowledge.md" 700
   check "$U/mechanics/ids.md" 700;      check "$U/mechanics/features.md" 900

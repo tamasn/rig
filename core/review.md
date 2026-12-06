@@ -66,15 +66,17 @@ The driver triages the findings into two buckets:
   proposed, fix differently, defer (to `## Deferred`), or reject. Apply the directions,
   re-run the gate.
 
-**A wrong claim is deleted, not repaired.** For a structural finding, if applying the fix the
-driver would recommend, including one the reviewer proposed, would make
-`tools/range-check.sh --claims` exit 3 at the lines the finding cites, the recommendation is to
-delete the claim or replace it with one making no such claim. That fix may be offered only as
-the alternative: it is a fresh assertion for the
-next pass to find wrong, and approving the recommendation does not choose it. Before the
-fix-scoped pass, run `tools/range-check.sh --claims` on the fix's range, one
-`--at <path>:<line>` per line the finding cites in a file the fix changes. On exit 3, redo it
-as a deletion unless the user chose the alternative.
+**A wrong claim is deleted, not repaired.** For a structural finding, before writing the
+recommendation, draft the fix the driver would recommend, including one the reviewer proposed,
+in the working tree and run `tools/range-check.sh --claims --draft`, one `--at <path>:<line>`
+per line the finding cites in a file the fix changes; the recommendation quotes its
+`new claims at cited lines` line. On exit 3, the recommendation is to delete the claim or
+replace it with one making no such claim, drafted in turn; the first draft is offered only as the alternative:
+it is a fresh assertion for the next pass to find wrong, and approving the recommendation does
+not choose it. A drafted deletion's recommendation names, per line listed under
+`removed at cited lines`, the case where the claim still holds and what a reader loses there,
+or says it holds nowhere. Before the fix-scoped pass, run the check on the fix's range in
+place of `--draft`; on exit 3, redo it as a deletion unless the user chose the alternative.
 
 **The applied fix is itself review scope** — reworks ship defects (measured: four
 directed fixes, four-for-four introducing new ones). Pass 1 reviews the full range; after

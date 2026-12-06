@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # range-check.sh — validate a review range before any reviewer is spawned.
-# Usage: range-check.sh [-C <repo-dir>] [--claims [--at <path>:<line>]...] <range>
-# Exit 0: range valid, prints commit and changed-file counts.
-# Exit 1: EMPTY RANGE — refuse to review (a silent empty range disables review).
+# Usage: range-check.sh [-C <repo-dir>] [--claims [--at <path>:<line>]...] <range> | --draft
+# Exit 0: OK, with the counts of what it checked.
+# Exit 1: EMPTY RANGE — refuse to review (a silent empty range disables review); with --draft,
+#   EMPTY DRAFT — no tracked change against HEAD.
 # Exit 2: cannot run — distinct from a real empty result.
 # Exit 3: --at found a new claim at a cited line.
 #
@@ -29,15 +30,24 @@
 # already had, a two-item list with no comma, a bulleted list, a narrowed list whose opening
 # words change or that has none outside parentheses, an item swapped for another, nor a wrapped
 # list the hunk only partly replaces.
+# A cited line a touching hunk removes is printed with its old text under a second count line,
+# removed at cited lines, when a word of it is missing from the hunk's added lines; a line with
+# no ASCII letter or digit is not. The report does not change the exit. It does not see a removed
+# word that the hunk's added lines still hold.
+#
+# --draft (core/review.md §Step 2, a fix checked before it is recommended): in place of <range>,
+# check the working tree, staged and unstaged, against HEAD; --at lines are numbered in HEAD.
+# Limit: an untracked file is not in the diff.
 set -u
 MARKERS="every each all only both none never always neither whole entire complete completely"
 MARKERS="$MARKERS exhaustive solely nothing beyond because since therefore hence thus|due to|so that|no other|the one"
-DIR="."; CLAIMS=0; RANGE=""; ANCHORS=""
+DIR="."; CLAIMS=0; RANGE=""; ANCHORS=""; DRAFT=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -C) [ -n "${2:-}" ] || { echo "range-check: -C needs a directory" >&2; exit 2; }
         DIR="$2"; shift 2 ;;
     --claims) CLAIMS=1; shift ;;
+    --draft) DRAFT=1; shift ;;
     --at) A="${2:-}"; L="${A##*:}"
           case "$A" in *?:*) ;; *) L="" ;; esac
           case "$L" in ""|0*|*[!0-9]*) echo "range-check: --at needs <path>:<line>: $A" >&2; exit 2 ;; esac
@@ -48,24 +58,38 @@ while [ $# -gt 0 ]; do
        RANGE="$1"; shift ;;
   esac
 done
+if [ "$DRAFT" -eq 1 ]; then
+  [ -z "$RANGE" ] || { echo "range-check: --draft takes no range: $RANGE" >&2; exit 2; }
+  RANGE="HEAD"
+fi
 [ -n "$RANGE" ] || { echo "range-check: no range given" >&2; exit 2; }
 [ -z "$ANCHORS" ] || [ "$CLAIMS" -eq 1 ] || { echo "range-check: --at needs --claims" >&2; exit 2; }
 git -C "$DIR" rev-parse --git-dir >/dev/null 2>&1 || { echo "range-check: not a git repo: $DIR" >&2; exit 2; }
-if ! COMMITS=$(git -C "$DIR" rev-list --count $RANGE 2>/dev/null); then
-  echo "range-check: range does not resolve: $RANGE" >&2; exit 2
+if [ "$DRAFT" -eq 1 ]; then
+  git -C "$DIR" rev-parse -q --verify HEAD >/dev/null 2>&1 || { echo "range-check: --draft needs a HEAD commit" >&2; exit 2; }
+  if ! NAMES=$(git -C "$DIR" diff --name-only HEAD 2>/dev/null); then
+    echo "range-check: git diff failed on the working tree" >&2; exit 2
+  fi
+  FILES=$(printf '%s\n' "$NAMES" | grep -c . || true)
+  [ "$FILES" -gt 0 ] || { echo "range-check: EMPTY DRAFT: no tracked change against HEAD — nothing to check" >&2; exit 1; }
+  echo "range-check: OK — $FILES files changed in the working tree against HEAD"
+else
+  if ! COMMITS=$(git -C "$DIR" rev-list --count $RANGE 2>/dev/null); then
+    echo "range-check: range does not resolve: $RANGE" >&2; exit 2
+  fi
+  if ! NAMES=$(git -C "$DIR" diff --name-only $RANGE 2>/dev/null); then
+    echo "range-check: git diff failed on $RANGE" >&2; exit 2
+  fi
+  FILES=$(printf '%s\n' "$NAMES" | grep -c . || true)
+  if [ "$COMMITS" -eq 0 ] && [ "$FILES" -eq 0 ]; then
+    case "$RANGE" in
+      *...*) echo "range-check: EMPTY RANGE: $RANGE — three-dot against the base is empty once direct-policy work is on it; use two-dot from StartSha" >&2 ;;
+      *)     echo "range-check: EMPTY RANGE: $RANGE — nothing to review; verify StartSha and the landing tree" >&2 ;;
+    esac
+    exit 1
+  fi
+  echo "range-check: OK — $COMMITS commits, $FILES files changed in $RANGE"
 fi
-if ! NAMES=$(git -C "$DIR" diff --name-only $RANGE 2>/dev/null); then
-  echo "range-check: git diff failed on $RANGE" >&2; exit 2
-fi
-FILES=$(printf '%s\n' "$NAMES" | grep -c . || true)
-if [ "$COMMITS" -eq 0 ] && [ "$FILES" -eq 0 ]; then
-  case "$RANGE" in
-    *...*) echo "range-check: EMPTY RANGE: $RANGE — three-dot against the base is empty once direct-policy work is on it; use two-dot from StartSha" >&2 ;;
-    *)     echo "range-check: EMPTY RANGE: $RANGE — nothing to review; verify StartSha and the landing tree" >&2 ;;
-  esac
-  exit 1
-fi
-echo "range-check: OK — $COMMITS commits, $FILES files changed in $RANGE"
 [ "$CLAIMS" -eq 1 ] || exit 0
 
 if ! PATCH=$(git -c core.quotePath=false -C "$DIR" diff -U0 -M --no-color --no-ext-diff \
@@ -160,13 +184,19 @@ function narrowed(rt, adt, kw,   w, st, ch, n, i, j, a, k, K, lw, drop, hit) {
   }
   return hit
 }
-function endhunk(   i, j, touch, rise, lf, adt, nar, kw, lw, pr, k) {
+# 1 when old line t has a word missing from w, the word set of the added lines of the hunk.
+function gone(t, w,   x) {
+  x = tolower(t); gsub(/[^a-z0-9]+/, " ", x)
+  return x ~ /[a-z0-9]/ && !within(x, w)
+}
+function endhunk(   i, j, touch, rise, lf, adt, nar, kw, lw, pr, k, aw) {
   if (!inh || !na) { inh = 0; return }
-  inh = 0; touch = 0
+  inh = 0; touch = 0; split("", aw); wset(at, aw)
   for (i = 1; i <= na; i++)
     if ((ap[i] == path || ap[i] == opath) &&
         ((oc > 0 && aln[i] >= os && aln[i] < os + oc) || (oc == 0 && os >= aln[i] && os <= aln[i] + 1))) {
-      touch = 1; touched[i] = 1 }
+      touch = 1; touched[i] = 1; k = ap[i] ":" aln[i]
+      if (oc > 0 && !(k in rk) && gone(otx[aln[i]], aw)) { rk[k] = 1; rout[++nr] = k ": " otx[aln[i]] } }
   if (!touch) return
   for (j = 1; j <= nm + 2; j++) if (nf[j] > of[j]) rise[j] = 1
   adt = ""; for (i = 1; i <= hn; i++) adt = adt " " ht[i]
@@ -215,17 +245,18 @@ hdr && /^\+\+\+ / {
   next
 }
 /^@@ / {
-  endhunk(); hdr = 0; inh = 1; hn = 0; rt = ""; split("", of); split("", nf); split("", ht); split("", hl)
+  endhunk(); hdr = 0; inh = 1; hn = 0; at = ""; rt = ""; split("", of); split("", nf); split("", ht); split("", hl)
   if (match($0, /-[0-9]+(,[0-9]+)?/)) {
     if (split(substr($0, RSTART + 1, RLENGTH - 1), op, ",") == 2) { os = op[1] + 0; oc = op[2] + 0 }
     else { os = op[1] + 0; oc = 1 } }
+  ol = os
   if (match($0, /\+[0-9]+/)) ln = substr($0, RSTART + 1, RLENGTH - 1) + 0
   next
 }
 hdr { next }
-/^-/ { text = substr($0, 2); if (isprose(text)) { feats(text, of); if (na) rt = rt " " text }; next }
+/^-/ { text = substr($0, 2); if (na) otx[ol++] = text; if (isprose(text)) { feats(text, of); if (na) rt = rt " " text }; next }
 /^\+/ {
-  text = substr($0, 2); n = ln++
+  text = substr($0, 2); n = ln++; at = at " " text
   if (path == "" || !isprose(text)) next
   if (na) { ht[++hn] = text; hl[hn] = n; feats(text, nf) }
   low = " " tolower(text) " "; gsub(/[^a-z0-9]+/, " ", low)
@@ -243,5 +274,7 @@ END {
     else if (!(i in touched)) printf("range-check: cited line not touched by the range: %s:%d\n", ap[i], aln[i]) > "/dev/stderr"
   printf "range-check: new claims at cited lines — %d\n", nc
   for (i = 1; i <= nc; i++) print nout[i]
+  printf "range-check: removed at cited lines — %d\n", nr
+  for (i = 1; i <= nr; i++) print rout[i]
   exit (nc > 0 ? 3 : bad ? 2 : 0)
 }'

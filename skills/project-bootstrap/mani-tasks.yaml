@@ -35,20 +35,26 @@ tasks:
       force-switches off a non-base checkout (e.g. an in-flight
       task/feature branch) — only the base ref itself is quietly refreshed
       in that case, so a later `checkout -b ... <base>` still forks from
-      current state. A local base merely ahead of origin/<base> (e.g. an
-      unpushed local commit) prints AHEAD, not DIVERGED — it needs a push,
-      not a rebase, and never exits non-zero. Base branch is auto-detected
-      from `origin/HEAD` (no manifest field needed); run `git remote
-      set-head origin -a` once if that symref isn't set. `mani run` does
+      current state. A local base merely ahead of origin/<base> prints
+      AHEAD, not DIVERGED, and never exits non-zero (core/git.md §Direct
+      landing). The base branch is the project's `branch:`, read through
+      `mani describe projects --cwd` (mani exports no project field to a
+      task's env); with no `branch:`, it falls back to `origin/HEAD` — run
+      `git remote set-head origin -a` once if that symref isn't set. A
+      base branch that origin does not have prints SKIP. `mani run` does
       not propagate a task's exit code as its own — read the printed
       OK/AHEAD/DIRTY/DIVERGED/SKIP/ON-OTHER-BRANCH line per project, don't
       rely on `mani run`'s own exit status.
     cmd: |
       set -e
       git fetch origin --prune
-      BASE="$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@')"
+      BASE="$(mani describe projects --cwd 2>/dev/null | awk '/^single_branch:/ { if (p ~ /^branch:/) { sub(/^branch:[ \t]*/, "", p); print p }; exit } { p = $0 }')" || BASE=""
+      [ -n "$BASE" ] || BASE="$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@')" || BASE=""
       if [ -z "$BASE" ]; then
-        echo "SKIP: cannot determine base branch (run: git remote set-head origin -a)"; exit 0
+        echo "SKIP: cannot determine base branch (no mani project branch: and origin/HEAD unset; run: git remote set-head origin -a)"; exit 0
+      fi
+      if ! git show-ref --verify --quiet "refs/remotes/origin/$BASE"; then
+        echo "SKIP: origin/$BASE does not exist"; exit 0
       fi
       CURRENT="$(git rev-parse --abbrev-ref HEAD)"
       if [ "$CURRENT" = "$BASE" ]; then
@@ -86,7 +92,7 @@ tasks:
         echo "DIVERGED: $BASE vs origin/$BASE — manual rebase needed"; exit 1
       fi
       if [ "$STATE" = "ahead" ]; then
-        echo "AHEAD: $BASE is ahead of origin/$BASE by $AHEAD commit(s) — push needed, not a rebase"
+        echo "AHEAD: $BASE is ahead of origin/$BASE by $AHEAD commit(s) — do not push from here"
         exit 0
       fi
       if [ "$CURRENT" = "$BASE" ]; then
@@ -133,10 +139,11 @@ tasks:
       every machine driving this hub has to install it locally or it silently
       has no gate at all. `mani run verify-gate --all` is that one command.
       Passes the project's BUILD_CMD / TEST_CMD / LINT_CMD from its env block
-      plus the base branch (auto-detected from origin/HEAD, falling back to
-      the current branch) to the installer. Idempotent — a JSON merge that
-      preserves any existing settings.local.json and upgrades a hook entry it
-      already added in place, never adding a second. Invoked with `bash`, not `sh`:
+      plus the base branch (the project's `branch:`, read as preflight
+      reads it, then origin/HEAD, then the current branch) to the
+      installer. Idempotent — a JSON merge that preserves any existing
+      settings.local.json and upgrades a hook entry it already added in
+      place, never adding a second. Invoked with `bash`, not `sh`:
       the installer's own shebang is `sh`, but it must run under bash here.
       A missing installer FAILS (exit 1) and never prints "skip": the old
       skip-and-succeed fallback is exactly how a repo ends up believing it
@@ -149,7 +156,8 @@ tasks:
       KEY="${MANI_PROJECT_NAME:-$(basename "$PWD")}"
       INSTALLER="$HOME/.rig/skills/project-bootstrap/install-verify-gate.sh"
       [ -f "$INSTALLER" ] || { echo "FAIL $KEY: no installer at $INSTALLER (~/.rig is missing or does not point at an installed rig) — this clone has NO verification gate" >&2; exit 1; }
-      BASE="$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@')"
+      BASE="$(mani describe projects --cwd 2>/dev/null | awk '/^single_branch:/ { if (p ~ /^branch:/) { sub(/^branch:[ \t]*/, "", p); print p }; exit } { p = $0 }')" || BASE=""
+      [ -n "$BASE" ] || BASE="$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@')" || BASE=""
       [ -n "$BASE" ] || BASE="$(git rev-parse --abbrev-ref HEAD)"
       bash "$INSTALLER" "${BUILD_CMD:-}" "${TEST_CMD:-}" "${LINT_CMD:-}" "$BASE"
       echo "verify-gate installed in $KEY (base: $BASE)"

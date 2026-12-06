@@ -191,6 +191,73 @@ for bad in "--at off.md:1" "--claims --at off.md" "--claims --at off.md:0" "--cl
   [ "$RC" = 2 ] && { echo "PASS range-check: '$bad' exits 2"; PASS=$((PASS+1)); } \
     || { echo "FAIL range-check: '$bad' exits 2 (got $RC)"; FAIL=$((FAIL+1)); }
 done
+# --at reports a cited line whose hunk drops one of its words, with its old text.
+# rrm <name> <0 listed | 1 not listed> <line at or after the removed count line> <--at value>...
+rrm() { local name="$1" want="$2" line="$3" out rc hit; shift 3
+  out=$(../range-check.sh -C "$RA" --claims $(printf -- '--at %s ' "$@") "$AB..HEAD" 2>/dev/null); rc=$?
+  printf '%s\n' "$out" | sed -n '/removed at cited lines/,$p' | grep -qxF -- "$line"; hit=$?
+  if [ "$rc" = 0 ] && printf '%s\n' "$out" | grep -q '^range-check: removed at cited lines — ' && [ "$hit" = "$want" ]; then
+    echo "PASS range-check --at removed: $name"; PASS=$((PASS+1))
+  else echo "FAIL range-check --at removed: $name (exit $rc)"; FAIL=$((FAIL+1)); fi }
+rrm "a deleted cited line is listed with its old text" 0 "nardel.md:2: The gate covers apps, jobs, platform and flux." nardel.md:2
+rrm "one deleted cited line counts as one removed" 0 "range-check: removed at cited lines — 1" nardel.md:2
+rrm "a rewrite dropping words of the cited line is listed" 0 "keep.md:1: A bad file therefore breaks nothing beyond a duplicate key or a bad block." keep.md:1
+rrm "a repeated --at is listed once"       0 "range-check: removed at cited lines — 1" nardel.md:2 nardel.md:2
+RR="$W/rrm"; git init -q "$RR"; printf 'A.\nB claim.\nC claim.\nD.\n' > "$RR/del.md"
+printf 'The tool reads the index. It covers every\nservice in the fleet because CI calls it. The\nreport goes to the log.\n' > "$RR/wrap.md"
+printf 'One two three\nfour five.\n' > "$RR/rewrap.md"; printf 'A.\n\nB.\n' > "$RR/blank.md"
+printf 'I1.\nI2.\n' > "$RR/ins.md"
+git -C "$RR" add -A; git -C "$RR" -c user.email=t@t -c user.name=t commit -qm base; RRB=$(git -C "$RR" rev-parse HEAD)
+printf 'A.\nD.\n' > "$RR/del.md"; printf 'The tool reads the index. The report goes to\nthe log.\n' > "$RR/wrap.md"
+printf 'One two\nthree four five.\n' > "$RR/rewrap.md"; printf 'A.\nX.\nB.\n' > "$RR/blank.md"
+printf 'I1.\nI2.\nI3.\n' > "$RR/ins.md"
+git -C "$RR" -c user.email=t@t -c user.name=t commit -qam del
+RO=$(../range-check.sh -C "$RR" --claims --at del.md:2 --at wrap.md:2 --at rewrap.md:1 --at blank.md:2 --at ins.md:2 "$RRB..HEAD" 2>/dev/null)
+rro() { local name="$1" want="$2" line="$3"
+  printf '%s\n' "$RO" | grep -qxF -- "$line"; hit=$?
+  if printf '%s\n' "$RO" | grep -q '^range-check: removed at cited lines — ' && [ "$hit" = "$want" ]; then
+    echo "PASS range-check --at removed: $name"; PASS=$((PASS+1))
+  else echo "FAIL range-check --at removed: $name"; FAIL=$((FAIL+1)); fi }
+rro "the cited line of a longer deletion is listed" 0 "del.md:2: B claim."
+rro "an uncited line of a longer deletion is not listed" 1 "del.md:3: C claim."
+rro "a sentence deleted from a rewrapped paragraph is listed" 0 "wrap.md:2: service in the fleet because CI calls it. The"
+rro "a rewrap that drops no word is not listed" 1 "rewrap.md:1: One two three"
+rro "a replaced blank line is not listed" 1 "blank.md:2: "
+rro "a line inserted after a cited line lists no removed line" 1 "ins.md:2: B claim."
+# --draft: the working tree, staged and unstaged, against HEAD; --at lines numbered in HEAD.
+RD="$W/draft"; git init -q "$RD"; printf 'Intro.\nThe timeout bounds the wait.\nEnd.\n' > "$RD/doc.md"
+printf 'Plain.\n' > "$RD/other.md"
+git -C "$RD" add -A; git -C "$RD" -c user.email=t@t -c user.name=t commit -qm base
+printf 'New.\n' > "$RD/untracked.md"
+ERR=$(../range-check.sh -C "$RD" --draft 2>&1 >/dev/null); RC=$?
+[ "$RC" = 1 ] && [ "$ERR" = "range-check: EMPTY DRAFT: no tracked change against HEAD — nothing to check" ] \
+  && { echo "PASS range-check --draft: an untracked file alone exits 1"; PASS=$((PASS+1)); } \
+  || { echo "FAIL range-check --draft: an untracked file alone exits 1 (got $RC)"; FAIL=$((FAIL+1)); }
+ERR=$(../range-check.sh -C "$RD" --draft HEAD 2>&1 >/dev/null); RC=$?
+[ "$RC" = 2 ] && [ "$ERR" = "range-check: --draft takes no range: HEAD" ] \
+  && { echo "PASS range-check --draft: a range beside --draft exits 2"; PASS=$((PASS+1)); } \
+  || { echo "FAIL range-check --draft: a range beside --draft exits 2 (got $RC)"; FAIL=$((FAIL+1)); }
+RU="$W/unborn"; git init -q "$RU"; printf 'x\n' > "$RU/f.md"; git -C "$RU" add f.md
+ERR=$(../range-check.sh -C "$RU" --draft 2>&1 >/dev/null); RC=$?
+[ "$RC" = 2 ] && [ "$ERR" = "range-check: --draft needs a HEAD commit" ] \
+  && { echo "PASS range-check --draft: a repo with no HEAD exits 2"; PASS=$((PASS+1)); } \
+  || { echo "FAIL range-check --draft: a repo with no HEAD exits 2 (got $RC)"; FAIL=$((FAIL+1)); }
+printf 'Intro.\nNew line.\nThe timeout bounds every wait.\nEnd.\n' > "$RD/doc.md"
+printf 'Changed.\n' > "$RD/other.md"; git -C "$RD" add other.md
+DO=$(../range-check.sh -C "$RD" --claims --draft --at doc.md:2 2>/dev/null); RC=$?
+rdr() { local name="$1" line="$2"
+  if [ "$RC" = 3 ] && printf '%s\n' "$DO" | grep -qxF -- "$line"; then
+    echo "PASS range-check --draft: $name"; PASS=$((PASS+1))
+  else echo "FAIL range-check --draft: $name (exit $RC)"; FAIL=$((FAIL+1)); fi }
+rdr "counts the staged and the unstaged file" "range-check: OK — 2 files changed in the working tree against HEAD"
+rdr "lists a draft line at its working-tree number" "doc.md:3: The timeout bounds every wait."
+rdr "a draft repair adding a marker is a new claim (exit 3)" "range-check: new claims at cited lines — 1"
+rdr "a draft repair whose added lines hold the cited line's words removes nothing" "range-check: removed at cited lines — 0"
+printf 'Intro.\nEnd.\n' > "$RD/doc.md"
+DO=$(../range-check.sh -C "$RD" --claims --draft --at doc.md:2 2>/dev/null); RC=$?
+[ "$RC" = 0 ] && printf '%s\n' "$DO" | grep -qxF "doc.md:2: The timeout bounds the wait." \
+  && { echo "PASS range-check --draft: a draft deletion exits 0 and lists the removed line"; PASS=$((PASS+1)); } \
+  || { echo "FAIL range-check --draft: a draft deletion exits 0 and lists the removed line (exit $RC)"; FAIL=$((FAIL+1)); }
 # --- close-check ---
 # Unquoted heredoc so $HEADSHA expands — `sed -i` is not portable (BSD sed reads the
 # script as -i's backup suffix; broke on macOS).
@@ -5858,6 +5925,81 @@ for _ in $(seq 20); do BLIVE=""; for p in $(cat "$W/bpcgo"); do kill -0 "$p" 2>/
   && [ -z "$(ls -A "$W/bpctmp")" ] && [ "$BT" -lt 10 ] && [ -z "$BLIVE" ] \
   && { echo "PASS base-pass-check: a signal stops the run and removes the worktrees"; PASS=$((PASS+1)); } \
   || { echo "FAIL base-pass-check: a signal stops the run and removes the worktrees (got $BRC)"; FAIL=$((FAIL+1)); }
+
+# --- mani tasks: the base branch the template's preflight and verify-gate resolve ---
+# mani exports no project field to a task's env, so both bodies read the project's `branch:`
+# through `mani describe projects --cwd`, then origin/HEAD. The public CI has no mani: a stub on
+# PATH prints what mani prints — `branch: <value>` at column 0 directly above `single_branch:`,
+# after a description and before an env value, whose continuation lines mani prints unindented
+# (here each holds a decoy) — leaves the line out for a project with no branch:, or exits 1, as
+# mani does with no config above the cwd. The clone's origin/HEAD is main and its checkout is
+# next, as in a clone whose work base differs from its remote's default branch.
+MTY="$(cd ../../skills/project-bootstrap && pwd)/mani-tasks.yaml"
+mtbody() {  # task -> its cmd block, de-indented
+  awk -v t="  $1:" '$0==t {it=1; next}
+    it && /^  [^ ]/ {exit}
+    it && $0=="    cmd: |" {ic=1; next}
+    ic && /^      / {print substr($0,7); next}
+    ic {exit}' "$MTY"; }
+MT="$W/mt"; mkdir -p "$MT/bin" "$MT/home/.rig/skills/project-bootstrap"
+git init -q --bare "$MT/origin.git"
+git init -q -b main "$MT/seed"
+git -C "$MT/seed" -c user.email=t@t -c user.name=t commit -q --allow-empty -m base
+git -C "$MT/origin.git" fetch -q "$MT/seed" main:main main:next
+git -C "$MT/origin.git" symbolic-ref HEAD refs/heads/main
+git clone -q "$MT/origin.git" "$MT/clone" && git -C "$MT/clone" checkout -q next
+cat > "$MT/bin/mani" << 'SH'
+#!/bin/sh
+[ "$*" = "describe projects --cwd" ] || exit 9
+case "${MT_MANI-}" in
+  fail) echo "error: cannot find any configuration file" >&2; exit 1 ;;
+  omit) printf 'name: clone\ndescription: two lines,\nbranch: fromdesc\npath: .\nsingle_branch: false\n' ;;
+  *) printf 'name: clone\ndescription: two lines,\nbranch: fromdesc\npath: .\nbranch: %s\nsingle_branch: false\nenv:\n    MULTI: a\nbranch: fromenv\n' "$MT_MANI" ;;
+esac
+SH
+cat > "$MT/home/.rig/skills/project-bootstrap/install-verify-gate.sh" << SH
+printf '%s\n' "\$4" > "$MT/base"
+SH
+chmod +x "$MT/bin/mani"
+mtrun() {  # task mani-mode: runs the task's body in the clone; output in $MT/out, exit in MTRC
+  ( cd "$MT/clone" && PATH="$MT/bin:$PATH" HOME="$MT/home" MT_MANI="$2" bash -c "$(mtbody "$1")" ) > "$MT/out" 2>&1
+  MTRC=$?; }
+mtvg() { local name="$1" mode="$2" want="$3"; rm -f "$MT/base"; mtrun verify-gate "$mode"
+  [ "$MTRC" = 0 ] && [ "$(cat "$MT/base" 2>/dev/null)" = "$want" ] && grep -qF "(base: $want)" "$MT/out" \
+    && { echo "PASS mani-tasks(verify-gate): $name"; PASS=$((PASS+1)); } \
+    || { echo "FAIL mani-tasks(verify-gate): $name (got $MTRC, base [$(cat "$MT/base" 2>/dev/null)])"; FAIL=$((FAIL+1)); }; }
+mtpf() { local name="$1" mode="$2" want="$3" not="$4"; mtrun preflight "$mode"
+  [ "$MTRC" = 0 ] && grep -qF "$want" "$MT/out" && { [ -z "$not" ] || ! grep -qF "$not" "$MT/out"; } \
+    && { echo "PASS mani-tasks(preflight): $name"; PASS=$((PASS+1)); } \
+    || { echo "FAIL mani-tasks(preflight): $name (got $MTRC: $(tr '\n' ' ' < "$MT/out"))"; FAIL=$((FAIL+1)); }; }
+# pins-existing: a precondition of the cases below.
+t "mani-tasks: both bodies are found in the template" sh -c '[ -n "$1" ] && [ -n "$2" ]' _ "$(mtbody preflight)" "$(mtbody verify-gate)"
+mtvg "the project's branch: wins over origin/HEAD and over description and env lines" next next
+# pins-existing: the origin/HEAD fallback predates the project's branch: and must survive it.
+mtvg "a project with no branch: falls back to origin/HEAD" omit main
+# pins-existing: the origin/HEAD fallback predates the project's branch: and must survive it.
+mtvg "no mani config falls back to origin/HEAD" fail main
+mtpf "the project's branch: is the base, not origin/HEAD" next "OK: next up to date" "ON-OTHER-BRANCH"
+# pins-existing: the origin/HEAD fallback predates the project's branch: and must survive it.
+mtpf "a project with no branch: still falls back to origin/HEAD" omit "ON-OTHER-BRANCH: next (main ref refreshed" ""
+# pins-existing: the origin/HEAD fallback predates the project's branch: and must survive it.
+mtpf "no mani config falls back to origin/HEAD" fail "ON-OTHER-BRANCH: next (main ref refreshed" ""
+# A branch: origin lacks, with a local branch of that name, reaches the ahead/behind count.
+git -C "$MT/clone" branch -q nosuch
+mtpf "a branch: missing on origin prints SKIP, not a crash" nosuch "SKIP: origin/nosuch does not exist" ""
+git -C "$MT/clone" branch -q -D nosuch
+# Since git 2.48 a fetch recreates a missing origin/HEAD unless followRemoteHEAD says never.
+git -C "$MT/clone" config remote.origin.followRemoteHEAD never
+git -C "$MT/clone" remote set-head origin -d
+# pins-existing: the current-branch fallback predates the project's branch: and must survive it.
+mtvg "no config and no origin/HEAD falls back to the current branch" fail next
+# pins-existing: the SKIP with no source predates the project's branch: and must survive it.
+mtpf "no branch: and no origin/HEAD skips" fail "SKIP: cannot determine base branch" ""
+git -C "$MT/clone" config --unset remote.origin.followRemoteHEAD
+git -C "$MT/clone" remote set-head origin main
+git -C "$MT/clone" -c user.email=t@t -c user.name=t commit -q --allow-empty -m local
+mtpf "a base ahead of origin is not pushed from here" next \
+  "AHEAD: next is ahead of origin/next by 1 commit(s) — do not push from here" "push needed"
 
 echo; echo "== $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]

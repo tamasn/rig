@@ -2,6 +2,26 @@
 
 What changed in each release of rig, newest first.
 
+## 0.4.0 — 2026-12-06
+
+One fix and one new option. Update the plugin. In each hub, replace the `preflight` and
+`verify-gate` tasks in `mani.yaml` with the ones in `skills/project-bootstrap/mani-tasks.yaml`,
+then run `mani run verify-gate --all` to reinstall each clone's gate against its base branch.
+
+- The `preflight` and `verify-gate` mani tasks now take a clone's base branch from its mani
+  project `branch:`, read through `mani describe projects --cwd`. They fall back to
+  `origin/HEAD` when the project sets none. Before, they read `origin/HEAD`, which names the
+  remote's default branch. A project whose work branch differs from it, such as a dev branch
+  beside a prod default, got the wrong base: `verify-gate` installed the gate against the
+  default branch, and `preflight` refreshed that branch and reported `ON-OTHER-BRANCH`.
+  `preflight` now prints `SKIP` for a base branch that origin does not have, where it could
+  stop with no status line, and its `AHEAD` line no longer says "push needed".
+- `tools/range-check.sh --draft` checks the working tree against HEAD in place of a commit
+  range, so a drafted fix runs through `--claims --at` before it is recommended. With `--at`,
+  a second report lists each cited line whose hunk drops some of its words. `core/review.md`
+  §Step 2 now has the driver draft and check a structural fix this way before recommending
+  it, and, for a deletion, name the case where the deleted claim still held.
+
 ## 0.3.1 — 2026-11-30
 
 Two fixes. Update the plugin; nothing to re-run.
